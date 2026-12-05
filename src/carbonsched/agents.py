@@ -97,7 +97,7 @@ under one third. Only raise an issue when the number really crosses the threshol
 DRAFTER_PROMPT = """You write the proposal an ML platform lead will approve or reject. Plain English, under 300 words.
 1. Recommendation in one sentence, then the totals copied from `headline`: cost and emissions as "median (q90)" \
 next to the start-now figure, and the expected saving.
-2. One line per shifted job: job, region, start (UTC), why, cost AND emissions as "median (q90)" against start-now. \
+2. A markdown bullet ("- ") per shifted job, each on its own line: job, region, start (UTC), why, cost AND emissions as "median (q90)" against start-now. \
 Example: "Defer J04 to Sun 11:00 UTC in ES: EUR 61.0 (q90: 74.2) and 12.1 kg (q90: 15.0), against EUR 93.4 and 40.2 kg now."
 3. One line listing the jobs that start now.
 4. Replay evidence, copied from `replay_evidence`: measured cost and CO2 saving over the replayed days, the saving of \
@@ -105,6 +105,8 @@ the no-forecast baseline next to it, and on how many days the plan did worse tha
 shifted job with the most `times_worse_than_now` in `replay_per_job` and give that count.
 5. The critic's verdict in words, each of its open questions, and any runbook flag it raised.
 6. Last line: "Awaiting approval. Nothing has been dispatched."
+Separate the six parts with blank lines. In part 4, say what each count is compared with ("worse than the \\
+no-forecast baseline on N of M days").
 
 Hard rules:
 - Copy numbers exactly as given. Do NOT add, subtract, divide, average or re-round anything. If a figure you want \
@@ -163,7 +165,7 @@ class Run:
         msg = call["message"]
         for tc in msg.get("tool_calls") or []:
             self.log(agent, "tool_call", tc["function"]["name"], tc["function"]["arguments"], call)
-            call = {**call, "tokens_in": 0, "tokens_out": 0, "cost_usd": 0.0}  # count a call once
+            call = {**call, "tokens_in": 0, "tokens_out": 0, "cost_usd": 0.0, "latency_ms": 0}  # count a call once
         if text_of(msg.get("content")):
             self.log(agent, "message", "", text_of(msg["content"]), call)
         return msg
