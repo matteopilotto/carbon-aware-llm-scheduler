@@ -33,6 +33,7 @@ class Database:
             self._client = clickhouse_connect.get_client(
                 host=settings.ch_host, port=settings.ch_port, username=settings.ch_user,
                 password=settings.ch_password, secure=settings.ch_secure, database=self.database,
+                autogenerate_session_id=False,  # no server session, so a UI can run queries concurrently
             )
         else:
             from chdb import session

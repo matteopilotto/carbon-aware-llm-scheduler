@@ -186,3 +186,17 @@ CREATE TABLE IF NOT EXISTS regions
 )
 ENGINE = ReplacingMergeTree
 ORDER BY region
+;
+-- LLM-judge and coded scores for each drafted recommendation. One row per criterion.
+CREATE TABLE IF NOT EXISTS judge_scores
+(
+    judged_at   DateTime('UTC'),
+    proposal_id String,
+    judge_model LowCardinality(String),      -- model id, or 'code' for the coded number check
+    criterion   LowCardinality(String),
+    score       Float64,                     -- 1 (poor) to 5 (excellent); 'number_grounding' is a 0-1 share
+    rationale   String,
+    trace_id    String
+)
+ENGINE = MergeTree
+ORDER BY (proposal_id, judged_at, criterion)
