@@ -122,3 +122,18 @@ def test_data_agent_cannot_write(database):
     run = agents.Run(database, ScriptedLLM({}))
     assert "SQL error" in agents.run_sql(run, "INSERT INTO approvals VALUES ('P-1','approved','agent',now(),'')")
     assert int(database.query_df("SELECT count() AS n FROM approvals WHERE decided_by = 'agent'")["n"][0]) == 0
+
+
+def test_text_of_flattens_chunked_replies():
+    chunks = [{"type": "thinking", "thinking": [{"type": "text", "text": "hidden"}]},
+              {"type": "text", "text": "Proposal "}, {"type": "text", "text": "drafted."}]
+    assert agents.text_of(chunks) == "Proposal drafted."
+    assert agents.text_of("plain") == "plain" and agents.text_of(None) == ""
+
+
+def test_excluding_a_home_region_is_reported_not_silently_dropped(database, fake_forecast):
+    run = agents.Run(database, ScriptedLLM({}))
+    agents.forecast_agent(run)
+    out = agents.solve_tool(run, exclude_regions=["ES", "FI"])
+    assert "ES" in out["ignored_exclusions"] and out["params"]["exclude_regions"] == ["FI"]
+    assert all(i["region"] != "FI" for i in out["items"])

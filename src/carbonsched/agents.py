@@ -26,7 +26,6 @@ from .config import HORIZON_H, ROOT, settings
 from .db import Database, guard_read_only
 from .forecast import curves, live_forecast
 from .jobs import load as load_jobs
-from .llm import run_cost
 from .tracing import observation, score_trace, trace_id, trace_url
 
 RUNBOOK = (ROOT / "docs" / "RUNBOOK.md").read_text()
@@ -42,6 +41,7 @@ Tables (ClickHouse, all timestamps UTC):
 - decision_eval(eval_id, origin_ts, job_id, action, region, start_ts, plan_cost, plan_kg, now_cost, now_kg,
   oracle_cost, oracle_kg, carbon_price_eur_t): the decision log. Per replayed day and job, the realized cost (EUR)
   and emissions (kg) of our schedule ('plan'), of starting now at home ('now') and of a perfect-foresight schedule ('oracle').
+- regions(region, country, bidding_zone, gpus): GPU capacity per region per hour (synthetic).
 - schedule_proposals, schedule_items, approvals: past proposals and human decisions.
 """
 
@@ -98,6 +98,15 @@ Example: "Defer J04 to Sunday 11:00 UTC in ES: EUR 61 (q90: 74) instead of EUR 9
 Use only numbers given to you. Do not round a q90 away."""
 
 
+def text_of(content: Any) -> str:
+    """Plain text of a model reply. Mistral Large 4 returns a list of chunks (thinking, text)."""
+    if isinstance(content, str):
+        return content
+    if isinstance(content, list):
+        return "".join(c.get("text", "") for c in content if isinstance(c, dict) and c.get("type") == "text")
+    return ""
+
+
 class Run:
     """State and audit log for one orchestrator run."""
 
@@ -106,6 +115,7 @@ class Run:
         self.run_id = f"run-{uuid.uuid4().hex[:10]}"
         self.seq = 0
         self.tokens_in = self.tokens_out = 0
+        self.cost_usd = 0.0
         self.forecast: dict | None = None
         self.items: list[dict] | None = None
         self.params: dict = {}
@@ -119,6 +129,7 @@ class Run:
         call = call or {}
         self.tokens_in += call.get("tokens_in", 0)
         self.tokens_out += call.get("tokens_out", 0)
+        self.cost_usd += call.get("cost_usd", 0.0)
         self._rows.append({
             "run_id": self.run_id, "seq": self.seq, "ts": datetime.now(UTC), "agent": agent, "kind": kind,
             "name": name, "content": content if isinstance(content, str) else json.dumps(content, default=str),
@@ -136,9 +147,9 @@ class Run:
         msg = call["message"]
         for tc in msg.get("tool_calls") or []:
             self.log(agent, "tool_call", tc["function"]["name"], tc["function"]["arguments"], call)
-            call = {**call, "tokens_in": 0, "tokens_out": 0}  # count a call's tokens once
-        if msg.get("content"):
-            self.log(agent, "message", "", msg["content"], call)
+            call = {**call, "tokens_in": 0, "tokens_out": 0, "cost_usd": 0.0}  # count a call once
+        if text_of(msg.get("content")):
+            self.log(agent, "message", "", text_of(msg["content"]), call)
         return msg
 
 
@@ -181,7 +192,7 @@ def data_agent(run: Run, question: str) -> str:
             messages.append(msg)
             calls = msg.get("tool_calls") or []
             if not calls:
-                answer = msg.get("content") or answer
+                answer = text_of(msg.get("content")) or answer
                 break
             for tc in calls:
                 result = run_sql(run, _args(tc).get("sql", ""))
@@ -246,7 +257,8 @@ def _calibration(db: Database) -> list[dict]:
 def _compact(items: list[dict]) -> list[dict]:
     out = []
     for i in items:
-        row = {k: i.get(k) for k in ("job_id", "name", "priority", "action", "region", "risk_quantile", "reason")}
+        row = {k: i.get(k) for k in ("job_id", "name", "priority", "customer_facing", "home_region", "action",
+                                     "region", "risk_quantile", "reason")}
         if i["action"] != "unschedulable":
             row.update({
                 "start": f"{i['start_ts']:%a %d %b %H:%M}", "end": f"{i['end_ts']:%a %d %b %H:%M}",
@@ -269,13 +281,18 @@ def solve_tool(run: Run, carbon_price_eur_t: float = 100.0, min_saving_pct: floa
         jobs = load_jobs(run.db)
         c = curves(run.db, pd.Timestamp(run.forecast["origin_ts"]), "live", run_id=run.forecast["run_id"])
         homes = set(jobs.home_region)
-        excluded = [r for r in (exclude_regions or []) if r not in homes]  # a home region cannot be excluded
+        excluded = [r for r in (exclude_regions or []) if r not in homes]
+        ignored = [r for r in (exclude_regions or []) if r in homes]
         c = c[~c.region.isin(excluded)]
         if pin_now:
             mask = jobs.job_id.isin(pin_now)
             jobs.loc[mask, "allowed_regions"] = jobs.loc[mask, "home_region"].map(lambda r: [r])
             jobs.loc[mask, "customer_facing"] = 1  # the solver's "never moves or waits" path
+        flags = {j.job_id: (bool(j.customer_facing) and j.job_id not in (pin_now or []), j.home_region)
+                 for j in load_jobs(run.db).itertuples(index=False)}
         run.items = scheduler.solve(c, jobs, carbon_price_eur_t, min_saving_pct)
+        for it in run.items:
+            it["customer_facing"], it["home_region"] = flags[it["job_id"]]
         if pin_now:
             for it in run.items:
                 if it["job_id"] in pin_now:
@@ -284,6 +301,9 @@ def solve_tool(run: Run, carbon_price_eur_t: float = 100.0, min_saving_pct: floa
                       "exclude_regions": excluded, "pin_now": pin_now or []}
         run.critique = None
         out = {"params": run.params, "totals": scheduler.totals(run.items), "items": _compact(run.items)}
+        if ignored:
+            out["ignored_exclusions"] = {r: "Not excluded: it is the home region of a queued job. To keep a job "
+                                            "out of it, ask the human; the solver will not strand a job." for r in ignored}
         obs.update(output=out)
         return out
 
@@ -313,7 +333,7 @@ def critic(run: Run) -> dict:
             {"role": "system", "content": CRITIC_PROMPT},
             {"role": "user", "content": json.dumps(evidence, default=str)}], json_mode=True)
         try:
-            verdict = json.loads(msg.get("content") or "{}")
+            verdict = json.loads(text_of(msg.get("content")) or "{}")
         except json.JSONDecodeError:
             verdict = {"verdict": "escalate", "issues": [], "summary": "Critic reply was not valid JSON.",
                        "questions_for_human": ["The critic could not be parsed; please review the plan by hand."]}
@@ -351,7 +371,7 @@ def drafter(run: Run, notes: str = "") -> dict:
         msg = run.chat("drafter", settings.subagent_model, [
             {"role": "system", "content": DRAFTER_PROMPT},
             {"role": "user", "content": json.dumps(brief, default=str)}])
-        text = msg.get("content") or ""
+        text = text_of(msg.get("content"))
         run.proposal_id = proposals.save(
             run.db, run.items, pd.Timestamp(run.forecast["origin_ts"]), run.forecast["run_id"],
             run.params.get("carbon_price_eur_t", 100.0), "agents", prescription=text,
@@ -398,7 +418,7 @@ def run_orchestrator(db: Database, llm, question: str, max_steps: int = 14) -> d
             messages.append(msg)
             calls = msg.get("tool_calls") or []
             if not calls:
-                final = msg.get("content") or ""
+                final = text_of(msg.get("content"))
                 break
             for tc in calls:
                 name = tc["function"]["name"]
@@ -413,10 +433,9 @@ def run_orchestrator(db: Database, llm, question: str, max_steps: int = 14) -> d
             final = "Stopped: the orchestrator used all its steps without finishing. A human should take over."
         run.log("orchestrator", "final", "", final)
         tid = trace_id()
-        cost = run_cost(run.tokens_in, run.tokens_out)
         result = {"run_id": run.run_id, "proposal_id": run.proposal_id, "final": final,
                   "critic_verdict": (run.critique or {}).get("verdict"), "tokens_in": run.tokens_in,
-                  "tokens_out": run.tokens_out, "cost": cost, "seconds": round(time.time() - started, 1),
+                  "tokens_out": run.tokens_out, "cost_usd": round(run.cost_usd, 4), "seconds": round(time.time() - started, 1),
                   "trace_id": tid, "trace_url": trace_url(tid)}
         root.update(output=result)
         # Scored evals on the run itself.
@@ -426,6 +445,7 @@ def run_orchestrator(db: Database, llm, question: str, max_steps: int = 14) -> d
         if run.critique:
             score_trace("critic_verdict", run.critique["verdict"])
         score_trace("proposal_drafted", 1.0 if run.proposal_id else 0.0)
+        score_trace("run_cost_usd", round(run.cost_usd, 4), "List prices; see .env.example")
         if run.items:
             t = scheduler.totals(run.items)
             if "cost_saving_pct_q50" in t:
