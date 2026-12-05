@@ -18,7 +18,7 @@ class Region:
 
 
 REGIONS: list[Region] = [
-    Region("FR", "fr", "FR", 64),
+    Region("FR", "fr", "FR", 96),
     Region("DE", "de", "DE-LU", 96),
     Region("ES", "es", "ES", 48),
     Region("NL", "nl", "NL", 48),
