@@ -7,7 +7,7 @@ Built on December 5, 2026 for the *Ahead of Time* hackathon (Mistral × ClickHou
 | Role | Tool | Where |
 | --- | --- | --- |
 | Forecasts | **Timestral** (`timestral-209m`), q10 / q50 / q90 for every hour | [forecast.py](src/carbonsched/forecast.py) |
-| Orchestrates | **Mistral Large 4** (`mistral-large-4-0`), smaller Mistral model for sub-agents | [agents.py](src/carbonsched/agents.py) |
+| Orchestrates | **Mistral Large 4** (`mistral-large-4-0`) as orchestrator and critic, a smaller Mistral model for the data agent and drafter | [agents.py](src/carbonsched/agents.py) |
 | Data and SQL | **ClickHouse**: raw data, every forecast, every agent output, every decision | [schema.sql](sql/schema.sql) |
 | Traces and scores | **Langfuse**: every LLM call, tool call and SQL query, plus eval scores | [tracing.py](src/carbonsched/tracing.py) |
 
@@ -18,8 +18,8 @@ Everything below has been run end to end on December 5, 2026.
 | Part | State |
 | --- | --- |
 | Ingest, Timestral forecasts, backtest, solver, decision eval | Run on real data, on ClickHouse Cloud and on the embedded engine with identical results |
-| Agent team (orchestrator, data agent, critic, drafter) | Run live on Mistral Large 4. One run takes about 100 seconds and about 140k input and 11k output tokens, and ends in a `pending_approval` proposal |
-| Langfuse | Each run is one trace with nested agent, tool and LLM observations and four scores. Backtest and decision-eval results are logged as scores too |
+| Agent team (orchestrator, data agent, critic, drafter) | Run live three times on Mistral Large 4. A run took 100 to 190 seconds and 120k to 160k input tokens, and ended in a `pending_approval` proposal. The one run with cost tracking came to USD 0.10 at list prices |
+| Langfuse | Each run is one trace with nested agent, tool and LLM observations (71 in the first run) and scores for critic verdict, coded rule violations, expected saving and cost. Backtest and decision-eval results are logged as scores too |
 | Timestral called from inside ClickHouse with `url()` | Run on the embedded engine only |
 
 The agents' decisions have not been scored by a human or an LLM judge. The scored evals are the forecast backtest, the decision replay and the coded rule checks.
