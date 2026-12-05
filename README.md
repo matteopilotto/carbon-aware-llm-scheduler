@@ -49,14 +49,14 @@ The 12-job queue was replayed on each backtest day and every schedule was costed
 | Schedule | Cost (EUR) | Saving | Emissions (kg CO2eq) | Saving |
 | --- | --- | --- | --- | --- |
 | Start now, at home | 16,615 | | 16,486 | |
-| No forecast: solver on each region's trailing 7-day mean | 13,569 | 18.3% | 4,932 | 70.1% |
-| **Timestral forecast + solver** | **12,508** | **24.7%** | **4,977** | **69.8%** |
-| Perfect foresight (upper bound) | 11,484 | 30.9% | 5,108 | 69.0% |
+| No forecast: solver on each region's trailing 7-day mean | 13,538 | 18.5% | 4,917 | 70.2% |
+| **Timestral forecast + solver** | **12,507** | **24.7%** | **4,984** | **69.8%** |
+| Same solver with perfect foresight | 11,480 | 30.9% | 5,102 | 69.1% |
 
-- **What the forecast adds is cost, not carbon.** Almost all of the emissions saving comes from moving jobs to cleaner grids (Sweden, Finland, Norway, France), which the no-forecast baseline also does. The forecast adds 6.4 points of cost saving by choosing the hours.
-- The forecast schedule captured **83.9%** of the gain available with perfect foresight, measured on cost plus carbon at EUR 100 per tonne.
-- Per day, cost saving against "start now" ranged from 12.4% (10th percentile) through 25.7% (median) to 31.6% (90th percentile). It was never worse than "start now" over a whole day, and it was worse than the no-forecast baseline on 6 of 51 days.
-- No schedule broke a hard runbook rule (0 violations over 51 days).
+- **What the forecast adds is cost, not carbon.** Almost all of the emissions saving comes from moving jobs to cleaner grids (Sweden, Finland, Norway, France), which the no-forecast baseline also does. The forecast adds 6.2 points of cost saving by choosing the hours.
+- The forecast schedule captured **83.8%** of the gain the same solver reaches with perfect foresight, measured on cost plus carbon at EUR 100 per tonne. That solver is greedy, so this is the ceiling of the policy and not a global optimum.
+- Per day, cost saving against "start now" ranged from 12.6% (10th percentile) through 25.7% (median) to 31.6% (90th percentile). It was never worse than "start now" over a whole day, and it was worse than the no-forecast baseline on 10 of 51 days, measured on cost plus carbon.
+- Every schedule passed the coded checks over all 51 days: deadlines, allowed regions, GPU capacity, unbroken blocks and customer-facing jobs left alone. Rules 3 and 4 are enforced inside the solver and covered by unit tests, not re-checked per schedule.
 - The backtest solver was given no published day-ahead prices, so these figures understate what a live run knows.
 
 Absolute euros are small because the queue is small (4 to 32 GPUs per job). The percentages are the result.
