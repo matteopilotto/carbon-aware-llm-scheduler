@@ -27,10 +27,11 @@ GRID = "#e5e7eb"
 ACCENT = "#0f766e"       # Timestral / the plan / the median forecast
 BAND = "rgba(15, 118, 110, 0.18)"
 PUBLISHED = "#b45309"    # values already published at forecast time
+DEADLINE = "#be123c"
 BASE_1 = "#9ca3af"       # naive 24h
 BASE_2 = "#cbd5e1"       # naive 168h
 REGION_COLOURS = ["#0f766e", "#b45309", "#1d4ed8", "#a21caf", "#4d7c0f", "#be123c", "#0369a1", "#7c3aed",
-                  "#a16207", "#047857", "#9f1239", "#334155", "#c2410c", "#4338ca", "#15803d"]
+                  "#a16207", "#047857", "#9f1239", "#334155", "#c2410c", "#4338ca", "#db2777"]
 REGION_COLOUR = {r.code: REGION_COLOURS[i % len(REGION_COLOURS)] for i, r in enumerate(REGIONS)}
 
 METRIC_LABEL = {"price_eur_mwh": "Day-ahead price", "carbon_g_kwh": "Carbon intensity"}
@@ -147,7 +148,7 @@ def mark_time(fig: go.Figure, ts: pd.Timestamp, label: str) -> None:
 
 
 def show(fig: go.Figure) -> None:
-    st.plotly_chart(fig, width="stretch", config={"displayModeBar": False})
+    st.plotly_chart(fig, width="stretch", theme=None, config={"displayModeBar": False})
 
 
 def segments(hours) -> list[tuple[pd.Timestamp, pd.Timestamp]]:
@@ -243,12 +244,13 @@ def gantt(items: pd.DataFrame, origin: pd.Timestamp) -> go.Figure:
     if not due.empty:
         fig.add_trace(go.Scatter(
             x=naive(due.deadline), y=due.label, mode="markers", name="Deadline",
-            marker={"symbol": "line-ns-open", "size": 22, "line": {"width": 3, "color": INK}},
+            marker={"symbol": "line-ns", "size": 22, "color": DEADLINE, "line": {"width": 3, "color": DEADLINE}},
             hovertemplate="<b>%{y}</b><br>Deadline %{x|%a %d %b %H:%M} UTC<extra></extra>",
         ))
     style(fig, height=110 + 34 * len(items))
     start = to_utc(origin).tz_localize(None)
-    fig.update_layout(barmode="overlay", bargap=0.25, legend_title_text="Region (also written on each bar)")
+    fig.update_layout(barmode="overlay", bargap=0.25, legend_title_text="Region (also written on each bar)",
+                      legend={"y": 1.07}, margin={"t": 60})
     fig.update_xaxes(type="date", title_text="Time (UTC)", tickformat="%a %d %b<br>%H:%M",
                      range=[start - pd.Timedelta(hours=2), start + pd.Timedelta(hours=HORIZON_H + 3)])
     fig.update_yaxes(categoryorder="array", categoryarray=labels[::-1], title_text="")
@@ -285,7 +287,8 @@ def judge_panel(pid: str) -> None:
         },
     )
     st.caption(f"Latest judging per criterion, {fmt_ts(utc(df.judged_at).max())} UTC. Scores are 1 (poor) to 5 "
-               "(excellent); number_grounding is a share from 0 to 1. A judge named `code` is a coded check, not an LLM.")
+               "(excellent); number_grounding is a share from 0 to 1. A judge named `code` is a coded check, "
+               "not an LLM.")
 
 
 def decision_panel(pid: str, status: str, last: pd.Series | None) -> None:
@@ -302,7 +305,7 @@ def decision_panel(pid: str, status: str, last: pd.Series | None) -> None:
         who = st.text_input("Your name (required)", key=f"who-{pid}")
         note = st.text_area("Note (optional)", key=f"note-{pid}", height=68)
         left, right = st.columns(2)
-        approve = left.form_submit_button("Approve", type="primary", width="stretch")
+        approve = left.form_submit_button("Approve", width="stretch")
         reject = right.form_submit_button("Reject", width="stretch")
     if approve or reject:
         if not who.strip():
@@ -393,7 +396,9 @@ def page_proposal() -> None:
     with left.container(border=True):
         st.markdown("**Drafted recommendation**")
         if head.body:
-            st.markdown(md(head.body))
+            # Keep the drafter's line breaks: one job per line reads far better than a wall of text.
+            st.markdown("\n".join(line if line.lstrip().startswith("|") else line + "  "
+                                  for line in md(head.body).splitlines()))
         else:
             st.caption("No text: this proposal came from the solver alone, without the drafter agent.")
     with right:
@@ -452,7 +457,7 @@ def page_proposal() -> None:
     })
     money = st.column_config.NumberColumn(format="%.2f")
     st.dataframe(
-        table, hide_index=True, width="stretch", height=38 * (len(table) + 1) + 4,
+        table, hide_index=True, width="stretch", height=35 * (len(table) + 1) + 3,
         column_config={c: money for c in table.columns if c.endswith(("(EUR)", "(kg)"))}
         | {"Saving at q50 (%)": st.column_config.NumberColumn(format="%.1f"),
            "Saving at q90 (%)": st.column_config.NumberColumn(format="%.1f"),
@@ -569,8 +574,8 @@ def page_forecast() -> None:
         hovertemplate="<b>%{text}</b><br>price %{x:.1f} EUR/MWh<br>carbon %{y:.0f} gCO2eq/kWh<extra></extra>",
     ))
     style(fig, height=420)
-    fig.update_xaxes(title_text=f"Mean forecast price over {HORIZON_H} h, q50 (EUR/MWh)")
-    fig.update_yaxes(title_text=f"Mean forecast carbon intensity over {HORIZON_H} h, q50 (gCO2eq/kWh)")
+    fig.update_xaxes(title_text="Mean price, q50 (EUR/MWh)")
+    fig.update_yaxes(title_text="Mean carbon intensity, q50 (gCO2eq/kWh)")
     left, right = st.columns([3, 2])
     with left:
         show(fig)
@@ -634,7 +639,8 @@ def page_evidence() -> None:
                 ), row=1, col=i)
             fig.update_xaxes(title_text="Forecast horizon", row=1, col=i)
             fig.update_yaxes(title_text=f"MAE ({METRIC_UNIT[m]})", rangemode="tozero", row=1, col=i)
-        style(fig, height=380).update_layout(barmode="group", margin={"t": 70})
+        style(fig, height=400).update_layout(barmode="group", margin={"t": 50},
+                                              legend={"y": -0.25, "yanchor": "top"})
         left, right = st.columns([3, 2])
         with left:
             show(fig)
@@ -651,9 +657,10 @@ def page_evidence() -> None:
                 marker={"symbol": symbol, "size": 9},
             ))
         cov.add_hline(y=0.80, line={"color": PUBLISHED, "width": 2, "dash": "dash"}, annotation_text="Target 0.80",
-                      annotation_position="top left", annotation_font_color=PUBLISHED)
-        style(cov, height=380, title="Share of actuals inside the q10 to q90 band")
-        cov.update_yaxes(title_text="Coverage of the 80% interval (share)", range=[0.6, 0.9])
+                      annotation_position="top right", annotation_font_color=PUBLISHED)
+        style(cov, height=400, title="Coverage of the q10 to q90 band")
+        cov.update_layout(legend={"y": -0.25, "yanchor": "top"})
+        cov.update_yaxes(title_text="Share of actuals inside the band", range=[0.6, 0.9])
         cov.update_xaxes(title_text="Forecast horizon")
         with right:
             show(cov)
@@ -701,7 +708,7 @@ def page_evidence() -> None:
         "prices and carbon intensity that really occurred. All four schedules below are realized figures, not "
         "forecasts."
     )
-    saving = {"now": (None, None), "static": (rep["static_cost_saving_pct"], rep["static_co2_saving_pct"]),
+    saving = {"now": (0.0, 0.0), "static": (rep["static_cost_saving_pct"], rep["static_co2_saving_pct"]),
               "plan": (rep["cost_saving_pct"], rep["co2_saving_pct"]),
               "oracle": (rep["oracle_cost_saving_pct"], rep["oracle_co2_saving_pct"])}
     st.dataframe(
@@ -758,17 +765,17 @@ def page_evidence() -> None:
                 marker={"symbol": symbol, "size": 5},
                 hovertemplate=f"{label}<br>%{{x|%d %b %Y}}: %{{y:,.0f}} {unit}<extra></extra>",
             ), row=1, col=i)
-            if view == "Cumulative":
+            if view == "Cumulative" and suffix == "eur":
                 fig.add_annotation(x=x.iloc[-1], y=float(y.iloc[-1]), text=f" {key}", showarrow=False, xanchor="left",
                                    font={"size": 11, "color": colour}, row=1, col=i)
         fig.update_yaxes(title_text=f"{view} {unit}", rangemode="tozero", row=1, col=i)
         fig.update_xaxes(title_text="Replay day (origin at 00:00 UTC)", row=1, col=i)
-    style(fig, height=420).update_layout(margin={"t": 80, "r": 50})
+    style(fig, height=460).update_layout(margin={"t": 50, "r": 50}, legend={"y": -0.25, "yanchor": "top"})
     show(fig)
     st.caption(f"Replay `{eval_id}`, {len(daily)} days, 12-job synthetic queue. Line labels: now = start now at home; "
                "static = solver on each region's trailing 7-day mean, no forecast; plan = Timestral forecast + solver; "
-               "oracle = the same greedy solver given the actuals. On cost the plan sits between static and oracle; on "
-               "emissions plan, static and oracle are nearly the same line.")
+               "oracle = the same greedy solver given the actuals. Dash and marker differ per schedule. On cost the "
+               "plan sits between static and oracle; on emissions plan, static and oracle are nearly the same line.")
 
     st.subheader("Per job in the replay")
     track = replay_by_job()
@@ -779,7 +786,7 @@ def page_evidence() -> None:
     st.dataframe(
         track.merge(names, on="job_id", how="left")[["job_id", "name", "origins", "times_shifted", "cost_saving_pct",
                                                       "co2_saving_pct", "times_worse_than_now"]],
-        hide_index=True, width="stretch",
+        hide_index=True, width="stretch", height=35 * (len(track) + 1) + 3,
         column_config={"job_id": "Job", "name": "Name", "origins": "Days replayed", "times_shifted": "Days shifted",
                        "cost_saving_pct": st.column_config.NumberColumn("Cost saving vs start-now (%)", format="%.1f"),
                        "co2_saving_pct": st.column_config.NumberColumn("Emissions saving vs start-now (%)",
