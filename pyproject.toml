@@ -1,0 +1,33 @@
+[project]
+name = "carbonsched"
+version = "0.1.0"
+description = "Add your description here"
+readme = "README.md"
+authors = [
+    { name = "matteopilotto" }
+]
+requires-python = ">=3.12"
+dependencies = [
+    "chdb>=4.5.1",
+    "clickhouse-connect>=1.14.0",
+    "httpx>=0.29.0",
+    "langfuse>=5.3.0",
+    "pandas>=3.1.2",
+    "pyarrow>=26.0.1",
+    "python-dotenv>=1.2.4",
+    "rich>=15.0.0",
+    "typer>=0.29.3",
+]
+
+[project.scripts]
+carbonsched = "carbonsched:main"
+
+[build-system]
+requires = ["uv_build>=0.11.23,<0.12.0"]
+build-backend = "uv_build"
+
+[dependency-groups]
+dev = [
+    "pytest>=9.2.0",
+    "ruff>=0.17.6",
+]
