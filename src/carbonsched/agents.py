@@ -6,6 +6,7 @@
       |- solver          (tool) deterministic optimiser; the LLMs never do the arithmetic
       |- critic          (LLM)  checks the plan against the runbook; can send it back or escalate
       |- drafter         (LLM)  writes the operator-facing proposal, saved as pending_approval
+      |- judge           (LLM)  reviews the draft before it is saved (one redraft), then scores the saved text
 
 Every message, tool call and result is written to `agent_outputs` and traced in Langfuse.
 A human approves or rejects the proposal afterwards; no agent can do that.
@@ -407,6 +408,23 @@ def drafter(run: Run, notes: str = "") -> dict:
             text = text_of(msg.get("content")) or text
             grounding = number_grounding(text, brief)
         run.log("drafter", "tool_result", "number_grounding", grounding)
+        # Reviewer gate: the judge reads the draft against the same brief. A number in the wrong place
+        # passes the coded check but not this one. One redraft; the stored proposal is judged again afterwards.
+        from .judge import judge_text
+
+        review = judge_text(run.llm, text, brief)
+        run.tokens_in, run.tokens_out = run.tokens_in + review["tokens_in"], run.tokens_out + review["tokens_out"]
+        run.cost_usd += review["cost_usd"]
+        faithful = review["scores"].get("faithfulness", {}).get("score", 5.0)
+        run.log("judge", "message", "pre_save_review", {"faithfulness": faithful, "wrong": review["wrong_numbers"]})
+        if faithful < 4 and review["wrong_numbers"]:
+            messages += [msg, {"role": "user", "content":
+                         "A reviewer found these errors: " + json.dumps(review["wrong_numbers"], default=str)
+                         + ". Fix exactly these and change nothing else. Return the whole proposal."}]
+            msg = run.chat("drafter", settings.drafter_model, messages)
+            fixed = text_of(msg.get("content"))
+            if fixed and not number_grounding(fixed, brief)["ungrounded"]:
+                text, grounding = fixed, number_grounding(fixed, brief)
         run.proposal_id = proposals.save(
             run.db, run.items, pd.Timestamp(run.forecast["origin_ts"]), run.forecast["run_id"],
             run.params.get("carbon_price_eur_t", 100.0), "agents", prescription=text,

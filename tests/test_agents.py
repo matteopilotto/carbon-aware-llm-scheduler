@@ -80,7 +80,11 @@ def test_full_run_ends_in_a_pending_proposal(database, fake_forecast):
         "critic": [say(json.dumps({"verdict": "approve", "issues": [], "questions_for_human": [], "summary": "ok"}))],
         # The first draft cites figures that are not in the brief, so the coded gate asks for a redraft.
         "drafter": [say("Defer J12 to midday: EUR 987.6 (q90: 1234.5). Awaiting approval."),
-                    say("Defer J12 to midday. Awaiting approval. Nothing has been dispatched.")],
+                    say("Defer J12 to midday in DE. Awaiting approval. Nothing has been dispatched."),
+                    say("Defer J12 to midday in FR. Awaiting approval. Nothing has been dispatched.")],
+        # The pre-save reviewer catches what the coded check cannot: a wrong region.
+        "judge": [say(json.dumps({"scores": {"faithfulness": {"score": 2, "rationale": "wrong region"}},
+                                  "wrong_numbers": ["J12 in DE -> evidence says another region"], "summary": "x"}))],
     })
     result = agents.run_orchestrator(database, llm, "Schedule the queue.")
 
@@ -89,8 +93,10 @@ def test_full_run_ends_in_a_pending_proposal(database, fake_forecast):
 
     # The invented numbers triggered exactly one redraft, and the clean text is what was stored.
     drafts = [msgs for a, msgs in llm.seen if a == "drafter"]
-    assert len(drafts) == 2 and "987.6" in drafts[1][-1]["content"]
-    assert "987.6" not in proposals.header(database, result["proposal_id"])["prescription"]
+    assert len(drafts) == 3 and "987.6" in drafts[1][-1]["content"] and "wrong_numbers" not in drafts[2][-1]["content"]
+    assert "another region" in drafts[2][-1]["content"]
+    stored = proposals.header(database, result["proposal_id"])["prescription"]
+    assert "987.6" not in stored and "in FR" in stored
 
     # The early draft was refused and the orchestrator was told why.
     refusals = [m["content"] for _, msgs in llm.seen for m in msgs
