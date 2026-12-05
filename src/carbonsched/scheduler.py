@@ -165,7 +165,7 @@ def _pct(base: float, plan: float) -> float:
 
 def totals(items: list[dict]) -> dict:
     placed = [i for i in items if i["action"] != "unschedulable"]
-    s = lambda k: round(sum(i.get(k, 0.0) for i in placed), 2)  # noqa: E731
+    s = lambda k: round(sum(i.get(k, 0.0) for i in placed), 2)
     out = {
         "jobs": len(items), "unschedulable": len(items) - len(placed),
         "by_action": pd.Series([i["action"] for i in items]).value_counts().to_dict(),

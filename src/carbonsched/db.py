@@ -71,7 +71,7 @@ class Database:
 
     def init_schema(self) -> None:
         text = Path(ROOT / "sql" / "schema.sql").read_text()
-        for stmt in re.split(r"^\s*;\s*$", text, flags=re.M):
+        for stmt in re.split(r"^\s*;\s*$", text, flags=re.MULTILINE):
             body = "\n".join(l for l in stmt.splitlines() if not l.strip().startswith("--")).strip()
             if body:
                 self.command(body)
@@ -84,11 +84,11 @@ def get_db() -> Database:
     return db
 
 
-_READ_ONLY = re.compile(r"^\s*(select|with|show|describe|desc|explain)\b", re.I)
+_READ_ONLY = re.compile(r"^\s*(select|with|show|describe|desc|explain)\b", re.IGNORECASE)
 _FORBIDDEN = re.compile(
     r"\b(insert|alter|drop|truncate|delete|update|create|rename|attach|detach|grant|revoke|system|optimize|kill)\b"
     r"|\b(url|file|s3|remote|remoteSecure|executable|mysql|postgresql|jdbc|odbc|hdfs|azureBlobStorage)\s*\(",
-    re.I,
+    re.IGNORECASE,
 )
 
 
