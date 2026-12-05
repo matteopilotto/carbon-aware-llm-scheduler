@@ -5,7 +5,7 @@ Tells an ML platform team **when and where to run each training or batch-inferen
 Built on December 5, 2026 for the *Ahead of Time* hackathon (Mistral × ClickHouse, open track). Everything in this repo was written during the event.
 
 | Role | Tool | Where |
-|---|---|---|
+| --- | --- | --- |
 | Forecasts | **Timestral** (`timestral-209m`), q10 / q50 / q90 for every hour | [forecast.py](src/carbonsched/forecast.py) |
 | Orchestrates | **Mistral Large 4** (`mistral-large-4-0`), smaller Mistral model for sub-agents | [agents.py](src/carbonsched/agents.py) |
 | Data and SQL | **ClickHouse**: raw data, every forecast, every agent output, every decision | [schema.sql](sql/schema.sql) |
@@ -16,7 +16,7 @@ Built on December 5, 2026 for the *Ahead of Time* hackathon (Mistral × ClickHou
 Read this before the numbers below.
 
 | Part | State |
-|---|---|
+| --- | --- |
 | Ingest, Timestral forecasts, backtest, solver, decision eval | **Run on real data.** All results below are measured |
 | Timestral called from inside ClickHouse with `url()` | **Run** against the embedded engine |
 | Agent team (orchestrator, data agent, critic, drafter) | **Not yet run against the live Mistral API.** No Mistral key was available on the build machine. The loop, the guard rails and the storage are covered by a test with a scripted LLM ([test_agents.py](tests/test_agents.py)) |
@@ -30,7 +30,7 @@ Read this before the numbers below.
 Rolling origin, one forecast per day at 00:00 UTC for 56 days (October 8 to December 2, 2026), 72 hours ahead, 29 series, 116,928 forecast points. Each forecast saw only data before its origin. Baselines are the same hour on the last day before the origin (naive 24h) and the same hour a week earlier (naive 168h). The scoring is one SQL statement ([backtest.py](src/carbonsched/backtest.py)).
 
 | Metric | Horizon | MAE Timestral | MAE naive 24h | MAE naive 168h | Better than naive 24h | 80% interval coverage |
-|---|---|---|---|---|---|---|
+| --- | --- | --- | --- | --- | --- | --- |
 | Carbon intensity (gCO2eq/kWh) | 1–24h | 24.07 | 38.38 | 60.20 | 37.3% | 0.784 |
 | | 25–48h | 40.35 | 47.00 | 59.92 | 14.1% | 0.770 |
 | | 49–72h | 44.26 | 52.03 | 58.79 | 14.9% | 0.772 |
@@ -47,7 +47,7 @@ Rolling origin, one forecast per day at 00:00 UTC for 56 days (October 8 to Dece
 The 12-job queue was replayed on each backtest day and every schedule was costed with what really happened ([evaluate.py](src/carbonsched/evaluate.py)). 51 days were scored; 5 were skipped because a job's home region had a gap in its actuals.
 
 | Schedule | Cost (EUR) | Saving | Emissions (kg CO2eq) | Saving |
-|---|---|---|---|---|
+| --- | --- | --- | --- | --- |
 | Start now, at home | 16,615 | | 16,486 | |
 | No forecast: solver on each region's trailing 7-day mean | 13,569 | 18.3% | 4,932 | 70.1% |
 | **Timestral forecast + solver** | **12,508** | **24.7%** | **4,977** | **69.8%** |
@@ -116,7 +116,7 @@ To use ClickHouse Cloud or a server instead of the embedded engine, set `CLICKHO
 ## What is stored in ClickHouse
 
 | Table | Holds |
-|---|---|
+| --- | --- |
 | `grid_raw`, `grid_hourly` | Source data at 15-minute or hourly steps, and the hourly resample built in SQL |
 | `forecasts` | Every forecast, live and backtest, with `made_at`, `origin_ts`, `model` and context length |
 | `backtest_scores` | MAE, weighted quantile loss and coverage per series and horizon, next to both baselines |
