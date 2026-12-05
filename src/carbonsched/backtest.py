@@ -5,7 +5,7 @@ from __future__ import annotations
 import pandas as pd
 
 from .config import HORIZON_H, METRICS, settings
-from .db import Database
+from .db import Database, to_utc
 from .forecast import backtest_forecasts
 
 
@@ -16,7 +16,7 @@ def default_origins(db: Database, days: int = 56) -> list[pd.Timestamp]:
         f"SELECT min(m) AS last FROM (SELECT max(ts) AS m FROM grid_hourly WHERE metric IN ({metrics}) "
         "GROUP BY region, metric HAVING m > now() - INTERVAL 7 DAY)"
     )["last"][0]
-    end = (pd.Timestamp(last, tz="UTC") + pd.Timedelta(hours=1) - pd.Timedelta(hours=HORIZON_H)).floor("D")
+    end = (to_utc(last) + pd.Timedelta(hours=1) - pd.Timedelta(hours=HORIZON_H)).floor("D")
     return [end - pd.Timedelta(days=i) for i in range(days)][::-1]
 
 
@@ -48,15 +48,15 @@ GROUP BY model, region, metric, horizon
 """
 
 SUMMARY_SQL = """
-SELECT metric, horizon, count() AS series, sum(n) AS points,
-       round(sum(mae * n) / sum(n), 2) AS mae_timestral,
-       round(sum(mae_naive_24h * n) / sum(n), 2) AS mae_naive_24h,
-       round(sum(mae_naive_168h * n) / sum(n), 2) AS mae_naive_168h,
-       round(100 * (1 - sum(mae * n) / sum(mae_naive_24h * n)), 1) AS pct_better_than_naive_24h,
-       round(100 * (1 - sum(mae * n) / sum(mae_naive_168h * n)), 1) AS pct_better_than_naive_168h,
-       countIf(mae < least(mae_naive_24h, mae_naive_168h)) AS series_beating_both,
-       round(sum(coverage_80 * n) / sum(n), 3) AS coverage_80
-FROM backtest_scores
+SELECT metric, horizon, count() AS series, sum(s.n) AS points,
+       round(sum(s.mae * s.n) / sum(s.n), 2) AS mae_timestral,
+       round(sum(s.mae_naive_24h * s.n) / sum(s.n), 2) AS mae_naive_24h,
+       round(sum(s.mae_naive_168h * s.n) / sum(s.n), 2) AS mae_naive_168h,
+       round(100 * (1 - sum(s.mae * s.n) / sum(s.mae_naive_24h * s.n)), 1) AS pct_better_than_naive_24h,
+       round(100 * (1 - sum(s.mae * s.n) / sum(s.mae_naive_168h * s.n)), 1) AS pct_better_than_naive_168h,
+       countIf(s.mae < least(s.mae_naive_24h, s.mae_naive_168h)) AS series_beating_both,
+       round(sum(s.coverage_80 * s.n) / sum(s.n), 3) AS coverage_80
+FROM backtest_scores AS s
 WHERE model = '{model}' AND scored_at = (SELECT max(scored_at) FROM backtest_scores WHERE model = '{model}')
 GROUP BY metric, horizon
 ORDER BY metric, horizon
