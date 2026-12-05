@@ -40,17 +40,17 @@ class MistralLLM:
             message = data["choices"][0]["message"]
             usage = data.get("usage", {})
             tin, tout = int(usage.get("prompt_tokens", 0)), int(usage.get("completion_tokens", 0))
-            update = {"output": message, "usage_details": {"input": tin, "output": tout}}
-            cost = run_cost(tin, tout)
-            if cost is not None:
-                update["cost_details"] = {"total": cost}
-            gen.update(**update)
-        return {"message": message, "tokens_in": tin, "tokens_out": tout,
+            cost = call_cost(model, tin, tout)
+            gen.update(output=message, usage_details={"input": tin, "output": tout},
+                       cost_details={"total": cost})
+        return {"message": message, "tokens_in": tin, "tokens_out": tout, "cost_usd": cost,
                 "latency_ms": int(1000 * (time.time() - started)), "model": data.get("model", model)}
 
 
-def run_cost(tokens_in: int, tokens_out: int) -> float | None:
-    """Cost from the per-million prices in .env, or None when they are not set."""
-    if not settings.price_in_per_m or not settings.price_out_per_m:
-        return None
-    return tokens_in / 1e6 * float(settings.price_in_per_m) + tokens_out / 1e6 * float(settings.price_out_per_m)
+def call_cost(model: str, tokens_in: int, tokens_out: int) -> float:
+    """USD for one call, at the orchestrator's or the sub-agents' per-million prices."""
+    if model == settings.orchestrator_model:
+        price_in, price_out = settings.orchestrator_price_in, settings.orchestrator_price_out
+    else:
+        price_in, price_out = settings.subagent_price_in, settings.subagent_price_out
+    return tokens_in / 1e6 * price_in + tokens_out / 1e6 * price_out

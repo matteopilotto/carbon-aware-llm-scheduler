@@ -25,8 +25,12 @@ class Settings:
     mistral_api_key: str = _env("MISTRAL_API_KEY")
     orchestrator_model: str = _env("MISTRAL_ORCHESTRATOR_MODEL", "mistral-large-4-0")
     subagent_model: str = _env("MISTRAL_SUBAGENT_MODEL", "mistral-small-latest")
-    price_in_per_m: str = _env("MISTRAL_PRICE_IN_PER_M")
-    price_out_per_m: str = _env("MISTRAL_PRICE_OUT_PER_M")
+    # USD per 1M tokens. Defaults are the list prices on docs.mistral.ai on 2026-12-05
+    # (Large 4: 0.70 in / 2.10 out; Small 4: 0.15 in / 0.60 out).
+    orchestrator_price_in: float = float(_env("MISTRAL_ORCHESTRATOR_PRICE_IN", "0.70"))
+    orchestrator_price_out: float = float(_env("MISTRAL_ORCHESTRATOR_PRICE_OUT", "2.10"))
+    subagent_price_in: float = float(_env("MISTRAL_SUBAGENT_PRICE_IN", "0.15"))
+    subagent_price_out: float = float(_env("MISTRAL_SUBAGENT_PRICE_OUT", "0.60"))
 
     ch_host: str = _env("CLICKHOUSE_HOST")
     ch_port: int = int(_env("CLICKHOUSE_PORT", "8443"))
