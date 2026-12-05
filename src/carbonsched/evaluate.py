@@ -6,7 +6,8 @@ Four schedules per origin, all costed with what really happened:
 - static: the same solver given each region's trailing 7-day mean as a flat line. It can pick a
           cheaper or cleaner country but has no reason to pick an hour, so it shows what moving
           jobs is worth without any forecast
-- oracle: the same solver given the actuals as a perfect forecast (the best the policy could do)
+- oracle: the same greedy solver given the actuals as a perfect forecast. It is the best this
+          policy could do, not a global optimum
 """
 
 from __future__ import annotations
@@ -36,8 +37,8 @@ def _actual_curves(db: Database, origin: pd.Timestamp) -> pd.DataFrame:
     frames = []
     for region, g in wide.groupby(level=0):
         g = g.droplevel(0).reindex(hours)
-        # Bridge gaps of up to 3 hours; drop the region for this origin if more is missing.
-        g = g.interpolate(limit=3, limit_direction="both")
+        # Bridge inner gaps of up to 3 hours; drop the region for this origin if more is missing.
+        g = g.interpolate(limit=3, limit_direction="forward", limit_area="inside")
         if g.isna().any().any() or not {"price_eur_mwh", "carbon_g_kwh"} <= set(g.columns):
             continue
         out = pd.DataFrame({"region": region, "ts": hours})
