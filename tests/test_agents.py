@@ -11,7 +11,8 @@ from datetime import UTC, datetime
 import pandas as pd
 import pytest
 
-from carbonsched import agents, db as dbmod, jobs, proposals
+from carbonsched import agents, jobs, proposals
+from carbonsched import db as dbmod
 from tests.test_scheduler import ORIGIN, make_curves
 
 
