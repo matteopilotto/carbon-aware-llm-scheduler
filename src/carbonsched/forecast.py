@@ -153,3 +153,45 @@ def curves(db: Database, origin: pd.Timestamp, kind: str, run_id: str | None = N
     # Keep only regions that cover the whole window.
     full = wide.groupby("region").ts.count()
     return wide[wide.region.isin(full[full == full.max()].index)].sort_values(["region", "ts"]).reset_index(drop=True)
+
+
+def sql_forecast(db: Database, region: str, metric: str, context_h: int = 336, horizon: int = HORIZON_H) -> dict:
+    """Forecast one series without the data leaving ClickHouse: SQL builds the history, ClickHouse's
+    url() calls Timestral's CSV endpoint, and the same statement inserts the result into `forecasts`.
+
+    url() needs a constant address, so this takes two statements. The API key is part of the second
+    statement and so reaches the server's query log; on a shared server use a named collection instead.
+    """
+    if not (region.isalpha() and metric in ("price_eur_mwh", "carbon_g_kwh")):
+        raise ValueError("Unknown region or metric")
+    head = db.query_df(
+        f"""
+        SELECT arrayStringConcat(arrayMap(x -> toString(round(x.2, 3)), arraySort(groupArray((ts, value)))), ',') AS history,
+               max(ts) + INTERVAL 1 HOUR AS origin, count() AS n
+        FROM (SELECT ts, value FROM grid_hourly WHERE region = '{region}' AND metric = '{metric}'
+              ORDER BY ts DESC LIMIT {int(context_h)})
+        """
+    )
+    history, n = head["history"][0], int(head["n"][0])
+    if n == 0:
+        raise RuntimeError(f"No data for {region} {metric}")
+    origin = pd.Timestamp(head["origin"][0])
+    origin = origin.tz_localize("UTC") if origin.tzinfo is None else origin.tz_convert("UTC")
+    run_id = f"sql-{uuid.uuid4().hex[:10]}"
+    model = settings.timestral_model
+    url = f"{settings.timestral_url}/v1/forecast.csv?horizon={int(horizon)}&model={model}&values={history}"
+    db.command(
+        f"""
+        INSERT INTO forecasts (kind, run_id, made_at, origin_ts, region, metric, ts, step, q10, q50, q90, model, context_len)
+        SELECT 'sql', '{run_id}', now(), toDateTime('{origin:%Y-%m-%d %H:%M:%S}', 'UTC'), '{region}', '{metric}',
+               toDateTime('{origin:%Y-%m-%d %H:%M:%S}', 'UTC') + toIntervalHour(step - 1), step,
+               least(q10, q50), q50, greatest(q50, q90), '{model}', {n}
+        FROM url('{url}', 'CSVWithNames', 'step UInt16, q10 Float64, q50 Float64, q90 Float64',
+                 headers('Authorization' = 'Bearer {settings.timestral_api_key}'))
+        """
+    )
+    rows = db.query_df(
+        f"SELECT ts, round(q10, 1) AS q10, round(q50, 1) AS q50, round(q90, 1) AS q90 "
+        f"FROM forecasts WHERE run_id = '{run_id}' ORDER BY ts LIMIT 6"
+    )
+    return {"run_id": run_id, "origin_ts": origin.isoformat(), "context_points": n, "model": model, "first_rows": rows}

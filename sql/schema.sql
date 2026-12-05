@@ -27,7 +27,7 @@ ORDER BY (region, metric, ts)
 -- Every forecast, live or backtest, with when it was made and which model made it.
 CREATE TABLE IF NOT EXISTS forecasts
 (
-    kind        LowCardinality(String),   -- 'live' | 'backtest'
+    kind        LowCardinality(String),   -- 'live' | 'sql' (made via url()) | 'backtest'
     run_id      String,
     made_at     DateTime('UTC'),          -- wall-clock time of the Timestral call
     origin_ts   DateTime('UTC'),          -- first forecast hour; history ends one hour earlier

@@ -91,6 +91,17 @@ def forecast() -> None:
     tracing.flush()
 
 
+@app.command("forecast-sql")
+def forecast_sql(region: str = "FR", metric: str = "carbon_g_kwh") -> None:
+    """Forecast one series from inside ClickHouse: url() calls Timestral and INSERTs the result."""
+    from .forecast import sql_forecast
+
+    out = sql_forecast(get_db(), region, metric)
+    rows = out.pop("first_rows")
+    _kv(out, "Timestral called from SQL")
+    _show(rows, "First forecast hours")
+
+
 @app.command()
 def backtest(days: int = 56, score_only: bool = False) -> None:
     """Forecast held-out days with Timestral and score them against naive baselines."""

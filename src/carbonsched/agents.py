@@ -35,7 +35,7 @@ SCHEMA_NOTES = """
 Tables (ClickHouse, all timestamps UTC):
 - grid_hourly(region, metric, ts, value): actuals. metric is 'price_eur_mwh' or 'carbon_g_kwh'.
 - forecasts(kind, run_id, made_at, origin_ts, region, metric, ts, step, q10, q50, q90, model, context_len):
-  kind is 'live' or 'backtest'. Query it with FINAL.
+  kind is 'live', 'sql' or 'backtest'. Query it with FINAL.
 - backtest_scores(scored_at, model, region, metric, horizon, n, mae, mae_naive_24h, mae_naive_168h, wql, coverage_80)
 - jobs(job_id, name, team, kind, priority, duration_h, deadline_h, gpus, power_kw, pausable, customer_facing,
   home_region, allowed_regions, dataset_gb): the queue (synthetic).
