@@ -156,19 +156,95 @@ def solve(carbon_price: float = 100.0, min_saving_pct: float = 3.0, save: bool =
     console.print("Hard checks: " + ("all passed" if not problems else "; ".join(problems)))
 
 
+def _print_judgement(result: dict) -> None:
+    rows = [{"criterion": k, "score": v["score"], "rationale": v["rationale"]} for k, v in result["scores"].items()]
+    rows.append({"criterion": "overall (mean)", "score": result["overall"], "rationale": result["summary"]})
+    g = result["grounding"]
+    rows.append({"criterion": "number_grounding (code, 0-1)", "score": g["share"],
+                 "rationale": f"{g['numbers_cited']} numbers cited; not found in evidence: {g['ungrounded']}"})
+    _show(pd.DataFrame(rows), f"Judge scores for {result['proposal_id']} (1-5, by {result['judge_model']})")
+    if result["wrong_numbers"]:
+        console.print("Numbers the judge disputes: " + "; ".join(map(str, result["wrong_numbers"])))
+    if not result["complete"]:
+        console.print("[yellow]The judge did not score every criterion; missing ones are left out.[/yellow]")
+
+
 @app.command()
-def run(question: str = typer.Argument("Schedule the current job queue for the next 72 hours.")) -> None:
-    """Full agent run: orchestrator, data agent, forecast, solver, critic, drafter."""
+def judge(proposal_id: str = typer.Argument(None, help="Default: the latest agent proposal"),
+          last: int = typer.Option(1, help="Judge the last N agent proposals instead")) -> None:
+    """LLM judge: score the drafted recommendation against the evidence it was written from."""
+    from . import judge as jd
+    from .llm import MistralLLM
+
+    db = get_db()
+    ids = [proposal_id] if proposal_id else list(db.query_df(jd.LATEST_SQL.format(n=int(last)))["proposal_id"])
+    if not ids:
+        console.print("No agent proposal to judge yet. Run `carbonsched run` first.")
+        raise typer.Exit(1)
+    llm = MistralLLM()
+    for pid in ids:
+        _print_judgement(jd.judge_proposal(db, llm, pid))
+    tracing.flush()
+
+
+@app.command("judge-check")
+def judge_check(proposal_id: str = typer.Argument(None, help="Default: the latest agent proposal")) -> None:
+    """Test the judge itself: it must score a deliberately corrupted draft clearly lower than the real one."""
+    from . import judge as jd
+    from .llm import MistralLLM
+
+    db = get_db()
+    ids = [proposal_id] if proposal_id else list(db.query_df(jd.LATEST_SQL.format(n=1))["proposal_id"])
+    if not ids:
+        console.print("No agent proposal to test the judge on yet.")
+        raise typer.Exit(1)
+    out = jd.check_judge(db, MistralLLM(), ids[0])
+    tracing.flush()
+    _show(pd.DataFrame(out["table"]), f"Judge self-check on {out['proposal_id']}")
+    console.print(f"Overall gap: {out['overall_gap']} points. "
+                  + ("The judge tells them apart." if out["judge_discriminates"]
+                     else "[red]The judge does NOT separate them by a full point; do not trust its scores.[/red]"))
+    console.print(f"Judge on the corrupted draft: {out['corrupted_summary']}")
+
+
+@app.command("judge-scores")
+def judge_scores() -> None:
+    """Latest judge scores per proposal, from ClickHouse."""
+    from .judge import SCORES_SQL
+
+    _show(get_db().query_df(SCORES_SQL.format(where="")), "Judge scores")
+
+
+@app.command()
+def ui(port: int = 8501) -> None:
+    """Open the dashboard in a browser."""
+    import subprocess
+    import sys
+    from pathlib import Path
+
+    app_file = Path(__file__).with_name("dashboard.py")
+    subprocess.run([sys.executable, "-m", "streamlit", "run", str(app_file), "--server.port", str(port)], check=False)
+
+
+@app.command()
+def run(question: str = typer.Argument("Schedule the current job queue for the next 72 hours."),
+        judge: bool = typer.Option(True, help="Score the drafted recommendation with the LLM judge")) -> None:
+    """Full agent run: orchestrator, data agent, forecast, solver, critic, drafter, then the judge."""
+    from . import judge as jd
     from .agents import run_orchestrator
     from .llm import MistralLLM
 
     if not tracing.ENABLED:
         console.print("[yellow]Langfuse keys are not set: this run will not be traced.[/yellow]")
-    result = run_orchestrator(get_db(), MistralLLM(), question)
+    llm = MistralLLM()
+    result = run_orchestrator(get_db(), llm, question)
+    judgement = jd.judge_proposal(get_db(), llm, result["proposal_id"]) if judge and result["proposal_id"] else None
     tracing.flush()
     console.rule("Orchestrator")
     console.print(result.pop("final"))
     _kv(result, "Run")
+    if judgement:
+        _print_judgement(judgement)
     if result["proposal_id"]:
         console.print(f"\nReview it:  carbonsched show {result['proposal_id']}\n"
                       f"Approve it: carbonsched approve {result['proposal_id']} --by <your name>")

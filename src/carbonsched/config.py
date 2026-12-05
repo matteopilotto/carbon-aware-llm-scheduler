@@ -41,6 +41,9 @@ class Settings:
     ch_secure: bool = _env("CLICKHOUSE_SECURE", "true").lower() == "true"
     ch_database: str = _env("CLICKHOUSE_DATABASE", "carbonsched")
 
+    drafter_model: str = _env("MISTRAL_DRAFTER_MODEL") or _env("MISTRAL_SUBAGENT_MODEL", "mistral-small-latest")
+    judge_model: str = _env("MISTRAL_JUDGE_MODEL") or _env("MISTRAL_ORCHESTRATOR_MODEL", "mistral-large-4-0")
+
     langfuse_public_key: str = _env("LANGFUSE_PUBLIC_KEY")
     langfuse_secret_key: str = _env("LANGFUSE_SECRET_KEY")
 
