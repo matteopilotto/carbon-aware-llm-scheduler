@@ -9,7 +9,7 @@ import pandas as pd
 
 from . import timestral
 from .config import CONTEXT_H, HORIZON_H, settings
-from .db import Database
+from .db import Database, to_utc
 from .tracing import observe_span
 
 
@@ -175,8 +175,7 @@ def sql_forecast(db: Database, region: str, metric: str, context_h: int = 336, h
     history, n = head["history"][0], int(head["n"][0])
     if n == 0:
         raise RuntimeError(f"No data for {region} {metric}")
-    origin = pd.Timestamp(head["origin"][0])
-    origin = origin.tz_localize("UTC") if origin.tzinfo is None else origin.tz_convert("UTC")
+    origin = to_utc(head["origin"][0])
     run_id = f"sql-{uuid.uuid4().hex[:10]}"
     model = settings.timestral_model
     url = f"{settings.timestral_url}/v1/forecast.csv?horizon={int(horizon)}&model={model}&values={history}"

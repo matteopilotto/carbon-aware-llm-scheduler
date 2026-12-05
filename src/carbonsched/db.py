@@ -100,3 +100,9 @@ def guard_read_only(sql: str) -> str:
     if not _READ_ONLY.match(stripped) or _FORBIDDEN.search(stripped):
         raise ValueError("Only read-only SELECT statements over local tables are allowed.")
     return stripped
+
+
+def to_utc(value) -> pd.Timestamp:
+    """A UTC timestamp from whatever the driver returned (naive values are taken as UTC)."""
+    ts = pd.Timestamp(value)
+    return ts.tz_localize("UTC") if ts.tzinfo is None else ts.tz_convert("UTC")
