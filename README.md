@@ -18,11 +18,11 @@ Everything below has been run end to end on December 5, 2026.
 | Part | State |
 | --- | --- |
 | Ingest, Timestral forecasts, backtest, solver, decision eval | Run on real data, on ClickHouse Cloud and on the embedded engine with identical results |
-| Agent team (orchestrator, data agent, critic, drafter) | Run live three times on Mistral Large 4. A run took 100 to 190 seconds and 120k to 160k input tokens, and ended in a `pending_approval` proposal. The one run with cost tracking came to USD 0.10 at list prices |
+| Agent team (orchestrator, data agent, critic, drafter) | Run live four times on Mistral Large 4. A run took 100 to 190 seconds and 100k to 160k input tokens, and ended in a `pending_approval` proposal. The two runs with cost tracking came to USD 0.09 and 0.10 at list prices |
 | Langfuse | Each run is one trace with nested agent, tool and LLM observations (71 in the first run) and scores for critic verdict, coded rule violations, expected saving and cost. Backtest and decision-eval results are logged as scores too |
 | Timestral called from inside ClickHouse with `url()` | Run on the embedded engine only |
 
-The agents' decisions have not been scored by a human or an LLM judge. The scored evals are the forecast backtest, the decision replay and the coded rule checks.
+Scored evals: the forecast backtest, the decision replay, the coded rule checks, and an LLM judge on the recommendation the human reads (below). No human has graded the recommendations.
 
 ## Results
 
@@ -62,6 +62,21 @@ The 12-job queue was replayed on each backtest day and every schedule was costed
 
 Absolute euros are small because the queue is small (4 to 32 GPUs per job). The percentages are the result.
 
+### LLM judge on the recommendation
+
+The judge ([judge.py](src/carbonsched/judge.py)) is Mistral Large 4. It reads the drafted text next to the evidence it was written from and scores five criteria from 1 to 5: faithfulness, uncertainty, actionability, risk disclosure and evidence honesty. A coded check runs beside it: the share of numbers in the text that appear in the evidence. Scores are stored in `judge_scores` and attached to the run's Langfuse trace.
+
+| | Overall | Faithfulness | Uncertainty | Actionability | Risk disclosure | Evidence honesty | Numbers found in evidence |
+| --- | --- | --- | --- | --- | --- | --- | --- |
+| First judged proposal (`P-b08e585c`) | 2.8 | 2 | 3 | 5 | 2 | 2 | 96% |
+| After tightening the drafter (`P-18a5ce46`) | 4.2 | 2 | 4 | 5 | 5 | 5 | 100% |
+| The same text, deliberately corrupted | 1.2 | 1 | 1 | 2 | 1 | 1 | 39% |
+
+- **The first verdict was right.** The drafter had computed a saving that mixed quantiles, claimed no shifted job was ever worse than starting now (one was, on 7 of 51 days) and left out emissions. The drafter now gets its totals precomputed, is forbidden arithmetic, and is sent back once if a number is not in its brief.
+- **The second draft still had one wrong number**: a job's q90 emissions written where the median belonged. The coded check cannot see that (the number exists, in the wrong place); the judge did. The judge now also reviews each draft before it is saved and can send it back once. That gate is covered by a unit test and has not yet been exercised by a live run.
+- **The judge can tell good from bad.** `carbonsched judge-check` scores a draft and a corrupted copy (ranges stripped, figures changed, a false "dispatched" claim added) against the same evidence: 4.2 against 1.2.
+- **Limits.** Three judgements are a smoke test, not a benchmark. The judge is the same model family as the orchestrator and no human has checked its scores, so use it to screen drafts, not as an audit.
+
 ## How it works
 
 ```
@@ -72,13 +87,15 @@ Energy-Charts API ──► grid_raw ──SQL──► grid_hourly ──► Ti
         ├─ forecast agent  tool  runs Timestral, reports ranges and calibration
         ├─ solver          tool  deterministic; places jobs under the hard rules
         ├─ critic          LLM   checks the plan against the runbook
-        └─ drafter         LLM   writes the proposal ──► pending_approval
+        ├─ drafter         LLM   writes the proposal; coded number check, one redraft
+        └─ judge           LLM   reviews the draft, then scores what is saved ──► pending_approval
                                                               │
                                     human: carbonsched approve / reject
 ```
 
 - **The LLMs never do arithmetic.** Costs, emissions and savings come from the solver ([scheduler.py](src/carbonsched/scheduler.py)); the agents choose its parameters, question its output and explain it.
 - **The range drives the decision.** Priority-1 jobs and jobs with under 12 hours of slack are costed at q90. Flexible jobs are costed at the median. Every number in a proposal carries its q90.
+- **Drafts are checked twice before a human sees them.** A coded check rejects any number that is not in the drafter's brief, and the judge reviews the text against the evidence. Each can send the draft back once.
 - **Agents stop and ask.** The critic returns `approve`, `revise` or `escalate`. Code overrides it: a plan with a hard-rule violation cannot be approved by the LLM, and after two revisions the run escalates. The drafter refuses to write until the critic has reviewed the current plan.
 - **Nothing is dispatched.** Agents write proposals only. Approval is an append-only row written by a human through the CLI, and even then no cluster is touched.
 - **The data agent is fenced in.** Its SQL passes a read-only guard that rejects writes and table functions such as `url()` and `file()`.
@@ -108,6 +125,9 @@ uv run carbonsched run "Schedule the current job queue for the next 72 hours."
 uv run carbonsched show P-xxxxxxxx
 uv run carbonsched approve P-xxxxxxxx --by "your name"
 uv run carbonsched runs       # tokens and LLM time per run, from ClickHouse
+uv run carbonsched judge      # re-score the latest recommendation (also runs at the end of `run`)
+uv run carbonsched judge-check  # test the judge on a corrupted copy
+uv run carbonsched ui         # dashboard
 ```
 
 Other commands: `forecast`, `forecast-sql` (Timestral through ClickHouse `url()`), `coverage`, `proposals`, `reject`, `sql "<select>"`. Run the tests with `uv run pytest`.
@@ -124,6 +144,7 @@ To use ClickHouse Cloud or a server instead of the embedded engine, set `CLICKHO
 | `jobs`, `regions` | The queue, and GPU capacity per region |
 | `schedule_proposals`, `schedule_items` | Each proposal, its text, the critic's verdict and one row per job with q50 and q90 |
 | `approvals` | Human decisions, append-only |
+| `judge_scores` | LLM-judge and coded scores per recommendation, one row per criterion |
 | `agent_outputs` | Every agent message, tool call and tool result, with tokens, latency and trace id |
 | `decision_eval` | The decision log: realized cost and emissions of each replayed schedule against the three references |
 
