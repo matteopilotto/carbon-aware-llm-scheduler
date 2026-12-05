@@ -1,7 +1,12 @@
 [theme]
 base = "light"
 primaryColor = "#1f6f5c"
+backgroundColor = "#ffffff"
+secondaryBackgroundColor = "#f3f6f7"
+textColor = "#17212b"
+borderColor = "#d5dde2"
 font = "sans serif"
+baseFontSize = 17
 
 [browser]
 gatherUsageStats = false
