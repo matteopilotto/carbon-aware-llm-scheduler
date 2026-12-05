@@ -78,12 +78,19 @@ def test_full_run_ends_in_a_pending_proposal(database, fake_forecast):
         ],
         "data_agent": [call("run_sql", sql="SELECT count() AS n FROM jobs"), say("There are 12 jobs.")],
         "critic": [say(json.dumps({"verdict": "approve", "issues": [], "questions_for_human": [], "summary": "ok"}))],
-        "drafter": [say("Defer J12 to midday: EUR 10 (q90: 12). Awaiting approval.")],
+        # The first draft cites figures that are not in the brief, so the coded gate asks for a redraft.
+        "drafter": [say("Defer J12 to midday: EUR 987.6 (q90: 1234.5). Awaiting approval."),
+                    say("Defer J12 to midday. Awaiting approval. Nothing has been dispatched.")],
     })
     result = agents.run_orchestrator(database, llm, "Schedule the queue.")
 
     assert result["proposal_id"] and result["critic_verdict"] == "approve"
     assert result["tokens_in"] == 100 * len(llm.seen)
+
+    # The invented numbers triggered exactly one redraft, and the clean text is what was stored.
+    drafts = [msgs for a, msgs in llm.seen if a == "drafter"]
+    assert len(drafts) == 2 and "987.6" in drafts[1][-1]["content"]
+    assert "987.6" not in proposals.header(database, result["proposal_id"])["prescription"]
 
     # The early draft was refused and the orchestrator was told why.
     refusals = [m["content"] for _, msgs in llm.seen for m in msgs

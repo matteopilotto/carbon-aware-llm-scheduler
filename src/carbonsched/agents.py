@@ -93,14 +93,24 @@ under one third. Only raise an issue when the number really crosses the threshol
 {RUNBOOK}
 """
 
-DRAFTER_PROMPT = """You write the proposal an ML platform lead will approve or reject. Plain English, under 250 words.
-- Start with the recommendation in one sentence and the total expected saving with its range.
-- Then one line per job that is shifted: job, where and when (UTC), why, and the numbers as "median (q90)". \
-Example: "Defer J04 to Sunday 11:00 UTC in ES: EUR 61 (q90: 74) instead of EUR 93 now; solar peak."
-- Group the jobs that start now into one line.
-- Quote the replay evidence for the policy (measured saving and how often it was worse than starting now).
-- End with the critic's open questions, if any, and "Awaiting approval".
-Use only numbers given to you. Do not round a q90 away."""
+DRAFTER_PROMPT = """You write the proposal an ML platform lead will approve or reject. Plain English, under 300 words.
+1. Recommendation in one sentence, then the totals copied from `headline`: cost and emissions as "median (q90)" \
+next to the start-now figure, and the expected saving.
+2. One line per shifted job: job, region, start (UTC), why, cost AND emissions as "median (q90)" against start-now. \
+Example: "Defer J04 to Sun 11:00 UTC in ES: EUR 61.0 (q90: 74.2) and 12.1 kg (q90: 15.0), against EUR 93.4 and 40.2 kg now."
+3. One line listing the jobs that start now.
+4. Replay evidence, copied from `replay_evidence`: measured cost and CO2 saving over the replayed days, the saving of \
+the no-forecast baseline next to it, and on how many days the plan did worse than that baseline. Then name the \
+shifted job with the most `times_worse_than_now` in `replay_per_job` and give that count.
+5. The critic's verdict in words, each of its open questions, and any runbook flag it raised.
+6. Last line: "Awaiting approval. Nothing has been dispatched."
+
+Hard rules:
+- Copy numbers exactly as given. Do NOT add, subtract, divide, average or re-round anything. If a figure you want \
+is not in the input, leave it out.
+- Never say savings are certain. Never say a job is running, dispatched or approved.
+- `days_worse_than_now` counts whole days for the whole queue; per-job misses are in `replay_per_job`. Do not \
+turn one into a claim about the other."""
 
 
 def text_of(content: Any) -> str:
@@ -368,20 +378,41 @@ def drafter(run: Run, notes: str = "") -> dict:
     if run.critique["verdict"] == "revise":
         return {"error": "The critic asked for a revision. Solve again and ask the critic again."}
     with observation("drafter", as_type="agent") as obs:
+        from .judge import number_grounding
+
         replay = evaluate.summary(run.db)
-        brief = {"schedule": _compact(run.items), "totals": scheduler.totals(run.items),
-                 "solver_params": run.params, "critic": run.critique, "replay_evidence": replay,
+        t = scheduler.totals(run.items)
+        headline = {
+            "cost_eur": f"{t['cost_eur_q50']} (q90: {t['cost_eur_q90']})", "start_now_cost_eur": t["run_now_cost_eur_q50"],
+            "emissions_kg": f"{t['kg_co2_q50']} (q90: {t['kg_co2_q90']})", "start_now_emissions_kg": t["run_now_kg_co2_q50"],
+            "expected_cost_saving_pct_at_median": t.get("cost_saving_pct_q50"),
+            "expected_co2_saving_pct_at_median": t.get("co2_saving_pct_q50"),
+            "jobs_by_action": t["by_action"],
+        }
+        brief = {"headline": headline, "schedule": _compact(run.items), "solver_params": run.params,
+                 "critic": run.critique, "replay_evidence": replay, "replay_per_job": _track_record(run.db),
                  "forecast": {k: run.forecast[k] for k in ("origin_ts", "model", "run_id")},
                  "orchestrator_notes": notes}
-        msg = run.chat("drafter", settings.subagent_model, [
-            {"role": "system", "content": DRAFTER_PROMPT},
-            {"role": "user", "content": json.dumps(brief, default=str)}])
+        messages = [{"role": "system", "content": DRAFTER_PROMPT},
+                    {"role": "user", "content": json.dumps(brief, default=str)}]
+        msg = run.chat("drafter", settings.drafter_model, messages)
         text = text_of(msg.get("content"))
+        # Coded gate: a number that is not in the brief was computed or invented. One redraft, then it ships flagged.
+        grounding = number_grounding(text, brief)
+        if grounding["ungrounded"]:
+            messages += [msg, {"role": "user", "content":
+                         f"These numbers are not in the input: {grounding['ungrounded']}. You computed or invented "
+                         "them. Rewrite the whole proposal using only numbers copied from the input."}]
+            msg = run.chat("drafter", settings.drafter_model, messages)
+            text = text_of(msg.get("content")) or text
+            grounding = number_grounding(text, brief)
+        run.log("drafter", "tool_result", "number_grounding", grounding)
         run.proposal_id = proposals.save(
             run.db, run.items, pd.Timestamp(run.forecast["origin_ts"]), run.forecast["run_id"],
             run.params.get("carbon_price_eur_t", 100.0), "agents", prescription=text,
             critic_verdict=run.critique["verdict"], trace_id=trace_id())
         out = {"proposal_id": run.proposal_id, "status": "pending_approval", "prescription": text,
+               "number_grounding": grounding,
                "next_step": f"A human must run: carbonsched approve {run.proposal_id}"}
         obs.update(output=out)
         return out
