@@ -25,6 +25,10 @@ Everything below has been run end to end on December 5, 2026.
 
 Scored evals: the forecast backtest, the decision replay, the coded rule checks, and an LLM judge on the recommendation the human reads (below). No human has graded the recommendations.
 
+## Live demo
+
+`uv run carbonsched demo` injects an urgent priority-1 job into the queue and has the agents re-plan around it. In both rehearsals the critic escalated, because the cheapest plan moves a priority-1 job out of its home country. The timed script, with what to show and say, is in [docs/DEMO.md](docs/DEMO.md).
+
 ## Dashboard
 
 `uv run carbonsched ui` opens four views: the proposal a human approves or rejects, the forecast with its q10 to q90 band per region, the evidence (backtest and decision replay) and the agent run transcripts.
@@ -138,6 +142,7 @@ uv run carbonsched runs       # tokens and LLM time per run, from ClickHouse
 uv run carbonsched judge      # re-score the latest recommendation (also runs at the end of `run`)
 uv run carbonsched judge-check  # test the judge on a corrupted copy
 uv run carbonsched ui         # dashboard
+uv run carbonsched demo       # live-demo scenario: an urgent job lands
 ```
 
 Other commands: `forecast`, `forecast-sql` (Timestral through ClickHouse `url()`), `coverage`, `proposals`, `reject`, `sql "<select>"`. Run the tests with `uv run pytest`.
