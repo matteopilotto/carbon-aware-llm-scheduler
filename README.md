@@ -18,11 +18,20 @@ Everything below has been run end to end on December 5, 2026.
 | Part | State |
 | --- | --- |
 | Ingest, Timestral forecasts, backtest, solver, decision eval | Run on real data, on ClickHouse Cloud and on the embedded engine with identical results |
-| Agent team (orchestrator, data agent, critic, drafter) | Run live four times on Mistral Large 4. A run took 100 to 190 seconds and 100k to 160k input tokens, and ended in a `pending_approval` proposal. The two runs with cost tracking came to USD 0.09 and 0.10 at list prices |
+| Agent team (orchestrator, data agent, critic, drafter) | Run live five times on Mistral Large 4. A run took 100 to 220 seconds and 100k to 160k input tokens, and ended in a `pending_approval` proposal. The three runs with cost tracking came to USD 0.09 to 0.11 at list prices |
 | Langfuse | Each run is one trace with nested agent, tool and LLM observations (71 in the first run) and scores for critic verdict, coded rule violations, expected saving and cost. Backtest and decision-eval results are logged as scores too |
+| Dashboard | Every view loads against the live database without errors; the approve and reject buttons were tested with the write stubbed out, and the "Solve now" button was not clicked |
 | Timestral called from inside ClickHouse with `url()` | Run on the embedded engine only |
 
 Scored evals: the forecast backtest, the decision replay, the coded rule checks, and an LLM judge on the recommendation the human reads (below). No human has graded the recommendations.
+
+## Dashboard
+
+`uv run carbonsched ui` opens four views: the proposal a human approves or rejects, the forecast with its q10 to q90 band per region, the evidence (backtest and decision replay) and the agent run transcripts.
+
+![Proposal view: totals with q90, drafted recommendation, approval form, judge scores, timeline](docs/dashboard-proposal.png)
+
+![Evidence view: Timestral against naive baselines, interval coverage, decision replay](docs/dashboard-evidence.png)
 
 ## Results
 
@@ -70,12 +79,13 @@ The judge ([judge.py](src/carbonsched/judge.py)) is Mistral Large 4. It reads th
 | --- | --- | --- | --- | --- | --- | --- | --- |
 | First judged proposal (`P-b08e585c`) | 2.8 | 2 | 3 | 5 | 2 | 2 | 96% |
 | After tightening the drafter (`P-18a5ce46`) | 4.2 | 2 | 4 | 5 | 5 | 5 | 100% |
-| The same text, deliberately corrupted | 1.2 | 1 | 1 | 2 | 1 | 1 | 39% |
+| With the judge reviewing before saving (`P-3759292c`) | 4.4 | 5 | 4 | 4 | 5 | 4 | 100% |
+| `P-18a5ce46`, deliberately corrupted | 1.2 | 1 | 1 | 2 | 1 | 1 | 39% |
 
 - **The first verdict was right.** The drafter had computed a saving that mixed quantiles, claimed no shifted job was ever worse than starting now (one was, on 7 of 51 days) and left out emissions. The drafter now gets its totals precomputed, is forbidden arithmetic, and is sent back once if a number is not in its brief.
-- **The second draft still had one wrong number**: a job's q90 emissions written where the median belonged. The coded check cannot see that (the number exists, in the wrong place); the judge did. The judge now also reviews each draft before it is saved and can send it back once. That gate is covered by a unit test and has not yet been exercised by a live run.
+- **The second draft still had one wrong number**: a job's q90 emissions written where the median belonged. The coded check cannot see that (the number exists, in the wrong place); the judge did. The judge now also reviews each draft before it is saved and can send it back once. In the one live run since, the review passed the draft (faithfulness 5), so the send-back path has only been exercised by a unit test.
 - **The judge can tell good from bad.** `carbonsched judge-check` scores a draft and a corrupted copy (ranges stripped, figures changed, a false "dispatched" claim added) against the same evidence: 4.2 against 1.2.
-- **Limits.** Three judgements are a smoke test, not a benchmark. The judge is the same model family as the orchestrator and no human has checked its scores, so use it to screen drafts, not as an audit.
+- **Limits.** Four judgements are a smoke test, not a benchmark, and the three proposals were written by three different versions of the drafter. The judge is the same model family as the orchestrator and no human has checked its scores, so use it to screen drafts, not as an audit.
 
 ## How it works
 
