@@ -13,15 +13,16 @@ Built on December 5, 2026 for the *Ahead of Time* hackathon (Mistral × ClickHou
 
 ## Status
 
-Read this before the numbers below.
+Everything below has been run end to end on December 5, 2026.
 
 | Part | State |
 | --- | --- |
-| Ingest, Timestral forecasts, backtest, solver, decision eval | **Run on real data.** All results below are measured |
-| Timestral called from inside ClickHouse with `url()` | **Run** against the embedded engine |
-| Agent team (orchestrator, data agent, critic, drafter) | **Not yet run against the live Mistral API.** No Mistral key was available on the build machine. The loop, the guard rails and the storage are covered by a test with a scripted LLM ([test_agents.py](tests/test_agents.py)) |
-| Langfuse tracing and scores | **Not yet run against a Langfuse project.** No keys were available. Without keys the helpers do nothing and the CLI says so |
-| ClickHouse | Run on **chdb**, the ClickHouse engine embedded in Python. The server and Cloud path (`CLICKHOUSE_HOST`) uses the same SQL but has not been run |
+| Ingest, Timestral forecasts, backtest, solver, decision eval | Run on real data, on ClickHouse Cloud and on the embedded engine with identical results |
+| Agent team (orchestrator, data agent, critic, drafter) | Run live on Mistral Large 4. One run takes about 100 seconds and about 140k input and 11k output tokens, and ends in a `pending_approval` proposal |
+| Langfuse | Each run is one trace with nested agent, tool and LLM observations and four scores. Backtest and decision-eval results are logged as scores too |
+| Timestral called from inside ClickHouse with `url()` | Run on the embedded engine only |
+
+The agents' decisions have not been scored by a human or an LLM judge. The scored evals are the forecast backtest, the decision replay and the coded rule checks.
 
 ## Results
 
@@ -111,7 +112,7 @@ uv run carbonsched runs       # tokens and LLM time per run, from ClickHouse
 
 Other commands: `forecast`, `forecast-sql` (Timestral through ClickHouse `url()`), `coverage`, `proposals`, `reject`, `sql "<select>"`. Run the tests with `uv run pytest`.
 
-To use ClickHouse Cloud or a server instead of the embedded engine, set `CLICKHOUSE_HOST` and the related variables in `.env`.
+To use ClickHouse Cloud or a server instead of the embedded engine, set `CLICKHOUSE_HOST` and the related variables in `.env`. ClickHouse Cloud answers on port 443 as well as 8443; use 443 on networks that block 8443.
 
 ## What is stored in ClickHouse
 
@@ -120,7 +121,7 @@ To use ClickHouse Cloud or a server instead of the embedded engine, set `CLICKHO
 | `grid_raw`, `grid_hourly` | Source data at 15-minute or hourly steps, and the hourly resample built in SQL |
 | `forecasts` | Every forecast, live and backtest, with `made_at`, `origin_ts`, `model` and context length |
 | `backtest_scores` | MAE, weighted quantile loss and coverage per series and horizon, next to both baselines |
-| `jobs` | The queue |
+| `jobs`, `regions` | The queue, and GPU capacity per region |
 | `schedule_proposals`, `schedule_items` | Each proposal, its text, the critic's verdict and one row per job with q50 and q90 |
 | `approvals` | Human decisions, append-only |
 | `agent_outputs` | Every agent message, tool call and tool result, with tokens, latency and trace id |
@@ -139,5 +140,5 @@ To use ClickHouse Cloud or a server instead of the embedded engine, set `CLICKHO
 - **No covariates.** Timestral gets each series' own history only.
 - **Jobs do not migrate.** A job runs in one region. Pausable jobs can split across hours but not across countries.
 - **The solver is greedy**, in priority order against shared capacity. It is not a global optimum.
-- **Cost per run is tokens only** unless `MISTRAL_PRICE_IN_PER_M` and `MISTRAL_PRICE_OUT_PER_M` are set; no Mistral prices are hard-coded.
+- **Cost per run uses list prices**, in USD per million tokens, read from Mistral's docs on December 5, 2026: Large 4 at 0.70 in and 2.10 out, and the Small 4 price (0.15 and 0.60) for the sub-agent model. Override them in `.env`. Cached-input discounts are ignored, so the figure is an upper bound.
 - **Calling Timestral from SQL** puts the API key in the statement, so it reaches the server's query log. Use a named collection on a shared server.
