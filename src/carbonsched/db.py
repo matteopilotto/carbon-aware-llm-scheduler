@@ -63,7 +63,10 @@ class Database:
             self._client.insert_df(table, df, column_names=list(df.columns))
         else:
             cols = ", ".join(df.columns)
-            chdb_frame = df  # noqa: F841  (read by name by chdb's Python() table function)
+            import pyarrow as pa
+
+            # Arrow keeps list columns typed, which chdb needs for Array(...) targets.
+            chdb_frame = pa.Table.from_pandas(df, preserve_index=False)  # noqa: F841  (read by name below)
             self._session.query(f"INSERT INTO {table} ({cols}) SELECT {cols} FROM Python(chdb_frame)")
 
     def init_schema(self) -> None:
