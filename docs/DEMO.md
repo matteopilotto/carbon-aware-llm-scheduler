@@ -39,6 +39,10 @@ Two live runs on December 5, 2026, around 13:30 UTC. Both ran in the same hour o
 
 J13's q90 equals its median in rehearsal 1 because Finland's day-ahead prices for those hours were already published. The forecast range shows on emissions (3.1 against 4.3 kg) and on every job scheduled past tomorrow.
 
+A third rehearsal at 14:23 UTC (`P-0ac60081`, 109 s to proposal, critic `escalate`, judge 4.8) is the one shown in the demo video.
+
+**Read the orchestrator's terminal summary before quoting it.** In rehearsal 2 it claimed a replay track record for J13, which has none. The recommendation in the dashboard is checked against the evidence; the terminal summary is not.
+
 ## Timing: start the run first
 
 A run takes about two minutes to produce the proposal and another one to two minutes for the judge. That does not fit inside three minutes of talking, so **start it as you begin and talk over a proposal you prepared earlier**.
@@ -46,7 +50,7 @@ A run takes about two minutes to produce the proposal and another one to two min
 | Clock | Do | Say |
 | --- | --- | --- |
 | 0:00 | Terminal: `uv run carbonsched demo` | "A priority-1 job just landed in the queue. The agents are re-planning now; it takes two minutes, so here is the run from an hour ago while they work." |
-| 0:15 | Dashboard, Proposal view, pick `P-8c2a1eed` | "Forecast, then prescribe. Timestral forecast price and carbon intensity for 14 countries, 72 hours ahead. The solver placed 13 jobs. The recommendation is to run J13 in Finland tonight: 4 euros instead of 22, 3 kilos of CO2 instead of 43, with the q90 next to each." |
+| 0:15 | Dashboard, Proposal view, pick `P-0ac60081` | "Forecast, then prescribe. Timestral forecast price and carbon intensity for 14 countries, 72 hours ahead. The solver placed 13 jobs. The recommendation is to run J13 in Finland tonight: 4 euros instead of 22, 3 kilos of CO2 instead of 43, with the q90 next to each." |
 | 0:50 | Same view: critic verdict and the open question | "The critic stopped it. J13 is priority 1 and the plan moves it out of Germany. The runbook says a human decides that. It also says J13 has no history in our decision log. So the agents ask; they do not dispatch." |
 | 1:20 | Evidence view | "Why believe the forecast: 56 held-out days, 29 series, Timestral beats both naive baselines on every one. And the decision: replayed over 51 days, 24.7% cheaper than starting now. The honest part: a solver with no forecast already gets 18.5%, and the same carbon saving. The forecast buys 6 points of cost." |
 | 2:00 | Terminal: the run has printed its proposal. Dashboard: Refresh, pick the new proposal | "This is the run you watched start. Same call: Finland, escalated." |
@@ -59,7 +63,7 @@ If the live run is not back by 2:00, stay on the prepared proposal and say so. D
 
 1. Check the services: `uv run carbonsched status` should show ClickHouse, Timestral, Mistral and Langfuse as configured.
 2. Refresh the data if it is more than a few hours old: `uv run carbonsched ingest`. It takes a minute or two.
-3. Start the dashboard: `uv run carbonsched ui`. Leave it on the Proposal view with `P-8c2a1eed` selected.
+3. Start the dashboard: `uv run carbonsched ui`. Leave it on the Proposal view with `P-0ac60081` selected. Use this one: it is the only rehearsal proposal that still has its own forecast rows, so the "Forecast behind this decision" charts show no caveat.
 4. Log in to Langfuse in the same browser, so the trace link opens without a login page.
 5. Do one rehearsal run and note its time: `uv run carbonsched demo`.
 6. Make the terminal font large.
