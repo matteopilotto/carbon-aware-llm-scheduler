@@ -129,18 +129,18 @@ def curves(db: Database, origin: pd.Timestamp, kind: str, run_id: str | None = N
         where += f" AND model = '{model}'"
     published = f"""
         UNION ALL
-        SELECT region, metric, ts, value AS q10, value AS q50, value AS q90, 1 AS known
+        SELECT region, metric, ts, value AS q10, value AS q50, value AS q90, 1 AS is_known
         FROM grid_hourly WHERE ts >= {o} AND ts < {o} + INTERVAL {HORIZON_H} HOUR
     """ if use_published else ""
     df = db.query_df(
         f"""
         SELECT region, metric, ts,
-               argMax(q10, known) AS q10, argMax(q50, known) AS q50, argMax(q90, known) AS q90,
-               max(known) AS known
+               argMax(f.q10, is_known) AS q10, argMax(f.q50, is_known) AS q50, argMax(f.q90, is_known) AS q90,
+               max(is_known) AS known
         FROM (
-            SELECT region, metric, ts, q10, q50, q90, 0 AS known FROM forecasts FINAL WHERE {where}
+            SELECT region, metric, ts, q10, q50, q90, 0 AS is_known FROM forecasts FINAL WHERE {where}
             {published}
-        )
+        ) AS f
         GROUP BY region, metric, ts
         """
     )
