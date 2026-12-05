@@ -26,6 +26,7 @@ def _fetch(client: httpx.Client, endpoint: str, params: dict, cache_key: str, fr
     cache = settings.cache_dir / "energy_charts" / f"{cache_key}.json"
     if cache.exists() and time.time() - cache.stat().st_mtime < fresh_for_s:
         return json.loads(cache.read_text())
+    server_errors = 0
     for attempt in range(8):
         try:
             resp = client.get(f"{API}/{endpoint}", params=params)
@@ -38,7 +39,10 @@ def _fetch(client: httpx.Client, endpoint: str, params: dict, cache_key: str, fr
         if resp.status_code in (400, 404, 422):
             return None  # zone or country not served
         if resp.status_code >= 500:
-            time.sleep(3 * (attempt + 1))
+            server_errors += 1
+            if server_errors >= 3:
+                return None  # the source is broken for this range; the caller reports zero rows
+            time.sleep(3 * server_errors)
             continue
         resp.raise_for_status()
         data = resp.json()
