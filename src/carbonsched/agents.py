@@ -39,8 +39,11 @@ Tables (ClickHouse, all timestamps UTC):
 - jobs(job_id, name, team, kind, priority, duration_h, deadline_h, gpus, power_kw, pausable, customer_facing,
   home_region, allowed_regions, dataset_gb): the queue (synthetic).
 - decision_eval(eval_id, origin_ts, job_id, action, region, start_ts, plan_cost, plan_kg, now_cost, now_kg,
-  oracle_cost, oracle_kg, carbon_price_eur_t): the decision log. Per replayed day and job, the realized cost (EUR)
-  and emissions (kg) of our schedule ('plan'), of starting now at home ('now') and of a perfect-foresight schedule ('oracle').
+  oracle_cost, oracle_kg, static_cost, static_kg, carbon_price_eur_t): the decision log. Per replayed day and job, the realized cost (EUR)
+  and emissions (kg) of our schedule ('plan'), of starting now at home ('now'), of a no-forecast schedule ('static')
+  and of a perfect-foresight schedule ('oracle'). Use only the latest eval_id (argMax(eval_id, evaluated_at)).
+  A shift counts as "worse than starting now" when
+  plan_cost + carbon_price_eur_t / 1000 * plan_kg > now_cost + carbon_price_eur_t / 1000 * now_kg. Use this definition for rule 8.
 - regions(region, country, bidding_zone, gpus): GPU capacity per region per hour (synthetic).
 - schedule_proposals, schedule_items, approvals: past proposals and human decisions.
 """
@@ -84,6 +87,8 @@ exclude_regions, pin_now).
 - "escalate": the plan can go to the human, but they must answer your questions first.
 - "approve": no rule is broken and nothing needs a question.
 Never approve a plan with a hard-check violation.
+Compare numbers carefully before you cite a rule: 0.68 coverage is above the 0.65 threshold, and 7 of 51 days is
+under one third. Only raise an issue when the number really crosses the threshold in the runbook.
 
 {RUNBOOK}
 """
@@ -329,7 +334,7 @@ def critic(run: Run) -> dict:
             "replay_track_record_per_job": _track_record(run.db),
             "revisions_so_far": run.revisions,
         }
-        msg = run.chat("critic", settings.subagent_model, [
+        msg = run.chat("critic", settings.critic_model, [
             {"role": "system", "content": CRITIC_PROMPT},
             {"role": "user", "content": json.dumps(evidence, default=str)}], json_mode=True)
         try:

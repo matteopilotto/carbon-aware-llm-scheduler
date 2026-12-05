@@ -25,6 +25,8 @@ class Settings:
     mistral_api_key: str = _env("MISTRAL_API_KEY")
     orchestrator_model: str = _env("MISTRAL_ORCHESTRATOR_MODEL", "mistral-large-4-0")
     subagent_model: str = _env("MISTRAL_SUBAGENT_MODEL", "mistral-small-latest")
+    # The critic is the safety check, so it gets the strong model unless told otherwise.
+    critic_model: str = _env("MISTRAL_CRITIC_MODEL") or _env("MISTRAL_ORCHESTRATOR_MODEL", "mistral-large-4-0")
     # USD per 1M tokens. Defaults are the list prices on docs.mistral.ai on 2026-12-05
     # (Large 4: 0.70 in / 2.10 out; Small 4: 0.15 in / 0.60 out).
     orchestrator_price_in: float = float(_env("MISTRAL_ORCHESTRATOR_PRICE_IN", "0.70"))
