@@ -175,3 +175,14 @@ CREATE TABLE IF NOT EXISTS decision_eval
 )
 ENGINE = MergeTree
 ORDER BY (eval_id, origin_ts, job_id)
+;
+-- Where jobs can run. Capacity is synthetic. Reloaded from regions.py at start-up.
+CREATE TABLE IF NOT EXISTS regions
+(
+    region       LowCardinality(String),
+    country      LowCardinality(String),
+    bidding_zone LowCardinality(String),
+    gpus         UInt32
+)
+ENGINE = ReplacingMergeTree
+ORDER BY region

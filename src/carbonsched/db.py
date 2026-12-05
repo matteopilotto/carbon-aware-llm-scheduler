@@ -75,6 +75,11 @@ class Database:
             body = "\n".join(l for l in stmt.splitlines() if not l.strip().startswith("--")).strip()
             if body:
                 self.command(body)
+        from .regions import REGIONS
+
+        self.command("TRUNCATE TABLE regions")
+        self.insert_df("regions", pd.DataFrame(
+            [{"region": r.code, "country": r.country, "bidding_zone": r.bidding_zone, "gpus": r.gpus} for r in REGIONS]))
 
 
 @lru_cache(maxsize=1)
