@@ -89,6 +89,9 @@ def solve(
                 starts = [0] if ok[:d].all() else []
                 candidates += [(float(obj[:d].sum()), r, np.arange(d)) for _ in starts]
             elif job.pausable:
+                if r == home and ok[:d].all():
+                    # "Start now" must always be on the table so rule 4 can pick it.
+                    candidates.append((float(obj[:d].sum()), r, np.arange(d)))
                 feasible = np.flatnonzero(ok)
                 if len(feasible) >= d:
                     idx = np.sort(feasible[np.argsort(obj[feasible], kind="stable")[:d]])
@@ -108,7 +111,8 @@ def solve(
                           "reason": f"Cannot place: {why}. Needs a human."})
             continue
 
-        best = min(candidates, key=lambda c: c[0])
+        # Ties (flat curves, equal hours) go to the home region, then to the earliest start.
+        best = min(candidates, key=lambda c: (round(c[0], 6), c[1] != home, int(c[2][0]), int(c[2][-1])))
         now = [c for c in candidates if c[1] == home and len(c[2]) and c[2][0] == 0 and c[2][-1] == d - 1]
         reason = ""
         if job.customer_facing:

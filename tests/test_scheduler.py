@@ -74,3 +74,31 @@ def test_check_catches_a_missed_deadline():
     late = next(i for i in items if i["job_id"] == "J08")
     late["end_ts"] = late["deadline_ts"] + pd.Timedelta(hours=1)
     assert any("J08" in p and "deadline" in p for p in scheduler.check(items, jobs))
+
+
+def test_starting_every_job_now_at_home_fits_capacity():
+    """The eval's "start now" reference must itself be feasible."""
+    jobs = sample_jobs()
+    booked = jobs.groupby("home_region").gpus.sum()
+    assert all(booked[r] <= scheduler.CAPACITY[r] for r in booked.index)
+
+
+def test_rule_4_applies_to_pausable_jobs():
+    nearly_flat = make_curves()
+    for c in nearly_flat.columns[2:]:
+        nearly_flat[c] = 100.0
+    late = nearly_flat.ts >= ORIGIN + pd.Timedelta(hours=40)
+    for c in nearly_flat.columns[2:]:
+        nearly_flat.loc[late, c] = 99.0  # a 1% gain, under the 3% threshold
+    roomy = {r: 1000 for r in nearly_flat.region.unique()}
+    items = scheduler.solve(nearly_flat, sample_jobs(), capacity=roomy)
+    assert all(i["action"] == "run_now" for i in items)
+
+
+def test_ties_go_to_home_and_the_earliest_start():
+    flat = make_curves()
+    for c in flat.columns[2:]:
+        flat[c] = 100.0
+    roomy = {r: 1000 for r in flat.region.unique()}
+    items = scheduler.solve(flat, sample_jobs(), min_saving_pct=0.0, capacity=roomy)
+    assert all(i["start_ts"] == ORIGIN and i["action"] == "run_now" for i in items)
