@@ -128,8 +128,8 @@ def text_of(content: Any) -> str:
 class Run:
     """State and audit log for one orchestrator run."""
 
-    def __init__(self, db: Database, llm) -> None:
-        self.db, self.llm = db, llm
+    def __init__(self, db: Database, llm, review: bool = True) -> None:
+        self.db, self.llm, self.review = db, llm, review
         self.run_id = f"run-{uuid.uuid4().hex[:10]}"
         self.seq = 0
         self.tokens_in = self.tokens_out = 0
@@ -414,7 +414,10 @@ def drafter(run: Run, notes: str = "") -> dict:
         # passes the coded check but not this one. One redraft; the stored proposal is judged again afterwards.
         from .judge import judge_text
 
-        review = judge_text(run.llm, text, brief)
+        if not run.review:  # skipped for speed (live demo); the saved text is still judged afterwards
+            review = {"tokens_in": 0, "tokens_out": 0, "cost_usd": 0.0, "scores": {}, "wrong_numbers": []}
+        else:
+            review = judge_text(run.llm, text, brief)
         run.tokens_in, run.tokens_out = run.tokens_in + review["tokens_in"], run.tokens_out + review["tokens_out"]
         run.cost_usd += review["cost_usd"]
         faithful = review["scores"].get("faithfulness", {}).get("score", 5.0)
@@ -461,9 +464,9 @@ def _dispatch(run: Run, name: str, args: dict) -> Any:
     return {"error": f"Unknown tool {name}"}
 
 
-def run_orchestrator(db: Database, llm, question: str, max_steps: int = 14) -> dict:
+def run_orchestrator(db: Database, llm, question: str, max_steps: int = 14, review: bool = True) -> dict:
     """One full run: plan, forecast, solve, critique, draft. Returns ids, the final text and the cost."""
-    run = Run(db, llm)
+    run = Run(db, llm, review=review)
     started = time.time()
     with observation("schedule-run", as_type="agent", input=question,
                      metadata={"run_id": run.run_id, "orchestrator": settings.orchestrator_model}) as root:

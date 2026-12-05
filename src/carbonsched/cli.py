@@ -228,7 +228,9 @@ def ui(port: int = 8501) -> None:
 
 @app.command()
 def run(question: str = typer.Argument("Schedule the current job queue for the next 72 hours."),
-        judge: bool = typer.Option(True, help="Score the drafted recommendation with the LLM judge")) -> None:
+        judge: bool = typer.Option(True, help="Score the drafted recommendation with the LLM judge"),
+        review: bool = typer.Option(True, help="Have the judge review the draft before it is saved (slow: "
+                                               "it can add three minutes)")) -> None:
     """Full agent run: orchestrator, data agent, forecast, solver, critic, drafter, then the judge."""
     from . import judge as jd
     from .agents import run_orchestrator
@@ -237,7 +239,10 @@ def run(question: str = typer.Argument("Schedule the current job queue for the n
     if not tracing.ENABLED:
         console.print("[yellow]Langfuse keys are not set: this run will not be traced.[/yellow]")
     llm = MistralLLM()
-    result = run_orchestrator(get_db(), llm, question)
+    result = run_orchestrator(get_db(), llm, question, review=review)
+    if result["proposal_id"]:
+        console.print(f"Proposal {result['proposal_id']} saved after {result['seconds']} s. "
+                      + ("Judging it now..." if judge else ""))
     judgement = jd.judge_proposal(get_db(), llm, result["proposal_id"]) if judge and result["proposal_id"] else None
     tracing.flush()
     console.rule("Orchestrator")
@@ -248,6 +253,25 @@ def run(question: str = typer.Argument("Schedule the current job queue for the n
     if result["proposal_id"]:
         console.print(f"\nReview it:  carbonsched show {result['proposal_id']}\n"
                       f"Approve it: carbonsched approve {result['proposal_id']} --by <your name>")
+
+
+@app.command()
+def demo(reset: bool = typer.Option(False, help="Remove the demo job and restore the 12-job queue"),
+         trigger_only: bool = typer.Option(False, help="Add the urgent job but do not start the agents")) -> None:
+    """Live demo: an urgent priority-1 job lands in the queue and the agents re-plan around it."""
+    from . import jobs
+
+    db = get_db()
+    if reset:
+        jobs.seed(db)
+        console.print("Queue restored to the 12 sample jobs.")
+        return
+    jobs.seed(db)
+    jobs.add_demo_job(db)
+    _show(jobs.load(db).query("job_id == 'J13'").drop(columns=["team", "kind"]), "Trigger: a new job lands (synthetic)")
+    console.print(f"[bold]Question to the orchestrator:[/bold] {jobs.DEMO_QUESTION}\n")
+    if not trigger_only:
+        run(jobs.DEMO_QUESTION, judge=True, review=False)
 
 
 @app.command("proposals")

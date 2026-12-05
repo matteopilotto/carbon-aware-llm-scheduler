@@ -70,7 +70,8 @@ def _numbers(obj) -> list[float]:
     if isinstance(obj, (int, float)):
         return [float(obj)]
     if isinstance(obj, str):
-        return [float(m.replace(",", ".")) for m in _NUMBER.findall(_NOT_A_QUANTITY.sub(" ", obj))]
+        plain = re.sub(r"(?<=\d),(?=\d{3}(?!\d))", "", obj)  # 12,507 -> 12507
+        return [float(m.replace(",", ".")) for m in _NUMBER.findall(_NOT_A_QUANTITY.sub(" ", plain))]
     if isinstance(obj, dict):
         return [n for v in obj.values() for n in _numbers(v)]
     if isinstance(obj, (list, tuple)):

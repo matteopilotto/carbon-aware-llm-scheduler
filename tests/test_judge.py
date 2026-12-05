@@ -47,3 +47,9 @@ def test_judge_scores_are_clamped_and_missing_criteria_are_not_guessed():
     assert out["scores"]["faithfulness"]["score"] == 5.0 and out["scores"]["uncertainty"]["score"] == 4.0
     assert "actionability" not in out["scores"] and out["complete"] is False
     assert out["overall"] == 4.5
+
+
+def test_grounding_reads_thousands_separators():
+    evidence = {"replay": {"plan_cost_eur": 12507.0, "now_cost_eur": 16615.0}}
+    g = judge.number_grounding("Replay cost EUR 12,507 against 16,615 now.", evidence)
+    assert g["ungrounded"] == [] and g["numbers_cited"] == 2

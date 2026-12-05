@@ -44,3 +44,22 @@ def load(db: Database) -> pd.DataFrame:
     df = db.query_df("SELECT * FROM jobs FINAL ORDER BY job_id")
     df["allowed_regions"] = df["allowed_regions"].map(list)
     return df
+
+
+# The live-demo trigger: an urgent job that lands while the queue is already planned.
+# It is priority 1 (so it is costed at q90), has no track record in the replay, and its cheapest
+# placement is usually abroad, which the runbook says a human must sign off (rule 9).
+DEMO_JOB = ("J13", "urgent-safety-finetune", "trust", "training", 1, 10, 20, 16, 0, 0, "DE",
+            ["DE", "FR", "SE", "FI"], 200)
+DEMO_QUESTION = (
+    "A new priority-1 job just landed: J13 urgent-safety-finetune (16 GPUs, 10 hours, due in 20 hours, "
+    "home region DE). Re-plan the queue for the next 72 hours. Tell me where and when J13 should run, what it "
+    "costs at the median and at q90, and whether it displaces any other job. Keep it quick: ask the data agent "
+    "at most two questions."
+)
+
+
+def add_demo_job(db: Database) -> None:
+    df = pd.DataFrame([DEMO_JOB], columns=COLUMNS)
+    df["power_kw"] = df["gpus"] * 0.45
+    db.insert_df("jobs", df)
