@@ -1,0 +1,99 @@
+"""One small ClickHouse interface with two backends.
+
+- CLICKHOUSE_HOST set: a ClickHouse server or ClickHouse Cloud, through clickhouse-connect.
+- otherwise: chdb, the ClickHouse engine embedded in the Python process, stored in .local/chdb.
+
+Both run the same SQL, so everything in this project is written once.
+"""
+
+from __future__ import annotations
+
+import re
+from functools import lru_cache
+from pathlib import Path
+
+import pandas as pd
+
+from .config import ROOT, settings
+
+
+class Database:
+    def __init__(self) -> None:
+        self.database = settings.ch_database
+        if settings.ch_host:
+            import clickhouse_connect
+
+            self.backend = "server"
+            bootstrap = clickhouse_connect.get_client(
+                host=settings.ch_host, port=settings.ch_port, username=settings.ch_user,
+                password=settings.ch_password, secure=settings.ch_secure,
+            )
+            bootstrap.command(f"CREATE DATABASE IF NOT EXISTS {self.database}")
+            bootstrap.close()
+            self._client = clickhouse_connect.get_client(
+                host=settings.ch_host, port=settings.ch_port, username=settings.ch_user,
+                password=settings.ch_password, secure=settings.ch_secure, database=self.database,
+            )
+        else:
+            from chdb import session
+
+            self.backend = "chdb"
+            path = settings.local_dir / "chdb"
+            path.mkdir(parents=True, exist_ok=True)
+            self._session = session.Session(str(path))
+            self._session.query(f"CREATE DATABASE IF NOT EXISTS {self.database} ENGINE = Atomic")
+            self._session.query(f"USE {self.database}")
+
+    def command(self, sql: str) -> None:
+        if self.backend == "server":
+            self._client.command(sql)
+        else:
+            self._session.query(sql)
+
+    def query_df(self, sql: str) -> pd.DataFrame:
+        if self.backend == "server":
+            return self._client.query_df(sql)
+        return self._session.query(sql, "DataFrame")
+
+    def insert_df(self, table: str, df: pd.DataFrame) -> None:
+        """Insert by column name; columns missing from df take their table default."""
+        if df.empty:
+            return
+        if self.backend == "server":
+            self._client.insert_df(table, df, column_names=list(df.columns))
+        else:
+            cols = ", ".join(df.columns)
+            chdb_frame = df  # noqa: F841  (read by name by chdb's Python() table function)
+            self._session.query(f"INSERT INTO {table} ({cols}) SELECT {cols} FROM Python(chdb_frame)")
+
+    def init_schema(self) -> None:
+        text = Path(ROOT / "sql" / "schema.sql").read_text()
+        for stmt in re.split(r"^\s*;\s*$", text, flags=re.M):
+            body = "\n".join(l for l in stmt.splitlines() if not l.strip().startswith("--")).strip()
+            if body:
+                self.command(body)
+
+
+@lru_cache(maxsize=1)
+def get_db() -> Database:
+    db = Database()
+    db.init_schema()
+    return db
+
+
+_READ_ONLY = re.compile(r"^\s*(select|with|show|describe|desc|explain)\b", re.I)
+_FORBIDDEN = re.compile(
+    r"\b(insert|alter|drop|truncate|delete|update|create|rename|attach|detach|grant|revoke|system|optimize|kill)\b"
+    r"|\b(url|file|s3|remote|remoteSecure|executable|mysql|postgresql|jdbc|odbc|hdfs|azureBlobStorage)\s*\(",
+    re.I,
+)
+
+
+def guard_read_only(sql: str) -> str:
+    """Reject anything but a single read-only statement. Used for SQL written by an agent."""
+    stripped = sql.strip().rstrip(";")
+    if ";" in stripped:
+        raise ValueError("Only one statement is allowed.")
+    if not _READ_ONLY.match(stripped) or _FORBIDDEN.search(stripped):
+        raise ValueError("Only read-only SELECT statements over local tables are allowed.")
+    return stripped
