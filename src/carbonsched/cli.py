@@ -13,7 +13,7 @@ from . import tracing
 from .config import settings
 from .db import get_db
 
-app = typer.Typer(no_args_is_help=True, add_completion=False, help=__doc__)
+app = typer.Typer(no_args_is_help=True, add_completion=False, help=__doc__, pretty_exceptions_show_locals=False)
 console = Console()
 
 
