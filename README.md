@@ -1,0 +1,143 @@
+# Carbon- and price-aware LLM job scheduler
+
+Tells an ML platform team **when and where to run each training or batch-inference job** so it costs less and emits less. It forecasts electricity price and carbon intensity for 15 European countries, schedules a GPU job queue against those forecasts, and puts a proposal in front of a human to approve.
+
+Built on December 5, 2026 for the *Ahead of Time* hackathon (Mistral × ClickHouse, open track). Everything in this repo was written during the event.
+
+| Role | Tool | Where |
+|---|---|---|
+| Forecasts | **Timestral** (`timestral-209m`), q10 / q50 / q90 for every hour | [forecast.py](src/carbonsched/forecast.py) |
+| Orchestrates | **Mistral Large 4** (`mistral-large-4-0`), smaller Mistral model for sub-agents | [agents.py](src/carbonsched/agents.py) |
+| Data and SQL | **ClickHouse**: raw data, every forecast, every agent output, every decision | [schema.sql](sql/schema.sql) |
+| Traces and scores | **Langfuse**: every LLM call, tool call and SQL query, plus eval scores | [tracing.py](src/carbonsched/tracing.py) |
+
+## Status
+
+Read this before the numbers below.
+
+| Part | State |
+|---|---|
+| Ingest, Timestral forecasts, backtest, solver, decision eval | **Run on real data.** All results below are measured |
+| Timestral called from inside ClickHouse with `url()` | **Run** against the embedded engine |
+| Agent team (orchestrator, data agent, critic, drafter) | **Not yet run against the live Mistral API.** No Mistral key was available on the build machine. The loop, the guard rails and the storage are covered by a test with a scripted LLM ([test_agents.py](tests/test_agents.py)) |
+| Langfuse tracing and scores | **Not yet run against a Langfuse project.** No keys were available. Without keys the helpers do nothing and the CLI says so |
+| ClickHouse | Run on **chdb**, the ClickHouse engine embedded in Python. The server and Cloud path (`CLICKHOUSE_HOST`) uses the same SQL but has not been run |
+
+## Results
+
+### Forecast backtest
+
+Rolling origin, one forecast per day at 00:00 UTC for 56 days (October 8 to December 2, 2026), 72 hours ahead, 29 series, 116,928 forecast points. Each forecast saw only data before its origin. Baselines are the same hour on the last day before the origin (naive 24h) and the same hour a week earlier (naive 168h). The scoring is one SQL statement ([backtest.py](src/carbonsched/backtest.py)).
+
+| Metric | Horizon | MAE Timestral | MAE naive 24h | MAE naive 168h | Better than naive 24h | 80% interval coverage |
+|---|---|---|---|---|---|---|
+| Carbon intensity (gCO2eq/kWh) | 1–24h | 24.07 | 38.38 | 60.20 | 37.3% | 0.784 |
+| | 25–48h | 40.35 | 47.00 | 59.92 | 14.1% | 0.770 |
+| | 49–72h | 44.26 | 52.03 | 58.79 | 14.9% | 0.772 |
+| Day-ahead price (EUR/MWh) | 1–24h | 28.67 | 42.68 | 63.57 | 32.8% | 0.782 |
+| | 25–48h | 44.18 | 56.72 | 65.46 | 22.1% | 0.753 |
+| | 49–72h | 50.13 | 64.14 | 66.07 | 21.8% | 0.756 |
+
+- Timestral beat both baselines on **all 29 series at every horizon**.
+- The intervals are slightly too narrow: about 77% of actuals fall inside the 80% band. The worst series is Spanish carbon intensity at 68%.
+- Day-ahead prices for tomorrow are published around noon, so the 1–24h price row is of limited practical use; the price forecast matters from the second day on.
+
+### Decision eval
+
+The 12-job queue was replayed on each backtest day and every schedule was costed with what really happened ([evaluate.py](src/carbonsched/evaluate.py)). 51 days were scored; 5 were skipped because a job's home region had a gap in its actuals.
+
+| Schedule | Cost (EUR) | Saving | Emissions (kg CO2eq) | Saving |
+|---|---|---|---|---|
+| Start now, at home | 16,615 | | 16,486 | |
+| No forecast: solver on each region's trailing 7-day mean | 13,569 | 18.3% | 4,932 | 70.1% |
+| **Timestral forecast + solver** | **12,508** | **24.7%** | **4,977** | **69.8%** |
+| Perfect foresight (upper bound) | 11,484 | 30.9% | 5,108 | 69.0% |
+
+- **What the forecast adds is cost, not carbon.** Almost all of the emissions saving comes from moving jobs to cleaner grids (Sweden, Finland, Norway, France), which the no-forecast baseline also does. The forecast adds 6.4 points of cost saving by choosing the hours.
+- The forecast schedule captured **83.9%** of the gain available with perfect foresight, measured on cost plus carbon at EUR 100 per tonne.
+- Per day, cost saving against "start now" ranged from 12.4% (10th percentile) through 25.7% (median) to 31.6% (90th percentile). It was never worse than "start now" over a whole day, and it was worse than the no-forecast baseline on 6 of 51 days.
+- No schedule broke a hard runbook rule (0 violations over 51 days).
+- The backtest solver was given no published day-ahead prices, so these figures understate what a live run knows.
+
+Absolute euros are small because the queue is small (4 to 32 GPUs per job). The percentages are the result.
+
+## How it works
+
+```
+Energy-Charts API ──► grid_raw ──SQL──► grid_hourly ──► Timestral ──► forecasts
+                                                                          │
+     Orchestrator (Mistral Large 4): plans, delegates, makes the final call
+        ├─ data agent      LLM   writes read-only SQL over ClickHouse
+        ├─ forecast agent  tool  runs Timestral, reports ranges and calibration
+        ├─ solver          tool  deterministic; places jobs under the hard rules
+        ├─ critic          LLM   checks the plan against the runbook
+        └─ drafter         LLM   writes the proposal ──► pending_approval
+                                                              │
+                                    human: carbonsched approve / reject
+```
+
+- **The LLMs never do arithmetic.** Costs, emissions and savings come from the solver ([scheduler.py](src/carbonsched/scheduler.py)); the agents choose its parameters, question its output and explain it.
+- **The range drives the decision.** Priority-1 jobs and jobs with under 12 hours of slack are costed at q90. Flexible jobs are costed at the median. Every number in a proposal carries its q90.
+- **Agents stop and ask.** The critic returns `approve`, `revise` or `escalate`. Code overrides it: a plan with a hard-rule violation cannot be approved by the LLM, and after two revisions the run escalates. The drafter refuses to write until the critic has reviewed the current plan.
+- **Nothing is dispatched.** Agents write proposals only. Approval is an append-only row written by a human through the CLI, and even then no cluster is touched.
+- **The data agent is fenced in.** Its SQL passes a read-only guard that rejects writes and table functions such as `url()` and `file()`.
+
+The rules are in [docs/RUNBOOK.md](docs/RUNBOOK.md).
+
+## Quickstart
+
+Requires [uv](https://docs.astral.sh/uv/). No ClickHouse server is needed for local use.
+
+```bash
+uv sync
+cp .env.example .env          # fill in the Timestral URL and key at least
+
+uv run carbonsched status     # what is configured, what is loaded
+uv run carbonsched ingest     # ~1.4M rows from Energy-Charts; several minutes the first time (rate-limited, then cached)
+uv run carbonsched seed-jobs  # the synthetic queue
+uv run carbonsched backtest   # 56 held-out days against naive baselines
+uv run carbonsched evaluate   # replay the queue on those days
+uv run carbonsched solve      # live forecast + schedule, no LLM; saves a pending proposal
+```
+
+With `MISTRAL_API_KEY` and the Langfuse keys set:
+
+```bash
+uv run carbonsched run "Schedule the current job queue for the next 72 hours."
+uv run carbonsched show P-xxxxxxxx
+uv run carbonsched approve P-xxxxxxxx --by "your name"
+uv run carbonsched runs       # tokens and LLM time per run, from ClickHouse
+```
+
+Other commands: `forecast`, `forecast-sql` (Timestral through ClickHouse `url()`), `coverage`, `proposals`, `reject`, `sql "<select>"`. Run the tests with `uv run pytest`.
+
+To use ClickHouse Cloud or a server instead of the embedded engine, set `CLICKHOUSE_HOST` and the related variables in `.env`.
+
+## What is stored in ClickHouse
+
+| Table | Holds |
+|---|---|
+| `grid_raw`, `grid_hourly` | Source data at 15-minute or hourly steps, and the hourly resample built in SQL |
+| `forecasts` | Every forecast, live and backtest, with `made_at`, `origin_ts`, `model` and context length |
+| `backtest_scores` | MAE, weighted quantile loss and coverage per series and horizon, next to both baselines |
+| `jobs` | The queue |
+| `schedule_proposals`, `schedule_items` | Each proposal, its text, the critic's verdict and one row per job with q50 and q90 |
+| `approvals` | Human decisions, append-only |
+| `agent_outputs` | Every agent message, tool call and tool result, with tokens, latency and trace id |
+| `decision_eval` | The decision log: realized cost and emissions of each replayed schedule against the three references |
+
+## Data, and what is synthetic
+
+- **Real:** day-ahead prices per bidding zone and carbon intensity per country from the [Energy-Charts API](https://api.energy-charts.info) (Fraunhofer ISE, CC BY 4.0), from January 2025 to today.
+- **Synthetic:** the job queue ([jobs.py](src/carbonsched/jobs.py)), GPU capacity per region ([regions.py](src/carbonsched/regions.py)), power draw per GPU (0.45 kW), the data-transfer fee (EUR 0.02 per GB) and the internal carbon price (EUR 100 per tonne).
+
+## Known limits
+
+- **Denmark is excluded.** Its carbon series stopped updating at the source at the end of 2025, and recent requests return HTTP 500. Stale series are skipped automatically, leaving 14 usable regions.
+- **29 series is few.** Generation by source per country would add a few hundred more and could feed Timestral as covariates; neither is done.
+- **One price zone per country.** Sweden, Norway, Denmark and Italy have several bidding zones; one was picked for each.
+- **No covariates.** Timestral gets each series' own history only.
+- **Jobs do not migrate.** A job runs in one region. Pausable jobs can split across hours but not across countries.
+- **The solver is greedy**, in priority order against shared capacity. It is not a global optimum.
+- **Cost per run is tokens only** unless `MISTRAL_PRICE_IN_PER_M` and `MISTRAL_PRICE_OUT_PER_M` are set; no Mistral prices are hard-coded.
+- **Calling Timestral from SQL** puts the API key in the statement, so it reaches the server's query log. Use a named collection on a shared server.
