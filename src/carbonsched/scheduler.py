@@ -145,7 +145,9 @@ def solve(
             "hours": [hours[i] for i in idx],
             "cost_q50": cost50 + transfer, "cost_q90": cost90 + transfer, "kg_q50": kg50, "kg_q90": kg90,
             "transfer_eur": transfer, "base_cost_q50": base_cost, "base_kg_q50": base_kg,
-            "saving_pct_q50": _pct(base_obj, obj50), "saving_pct_q90": _pct(base_obj, obj90),
+            # A job that starts now at home is the baseline itself, so its saving is zero by definition.
+            "saving_pct_q50": 0.0 if action == "run_now" else _pct(base_obj, obj50),
+            "saving_pct_q90": 0.0 if action == "run_now" else _pct(base_obj, obj90),
             "reason": reason,
         })
     return sorted(items, key=lambda i: i["job_id"])
@@ -173,10 +175,8 @@ def totals(items: list[dict]) -> dict:
     }
     if out["run_now_cost_eur_q50"] > 0:
         out["cost_saving_pct_q50"] = round(100 * (1 - out["cost_eur_q50"] / out["run_now_cost_eur_q50"]), 1)
-        out["cost_saving_pct_q90"] = round(100 * (1 - out["cost_eur_q90"] / out["run_now_cost_eur_q50"]), 1)
     if out["run_now_kg_co2_q50"] > 0:
         out["co2_saving_pct_q50"] = round(100 * (1 - out["kg_co2_q50"] / out["run_now_kg_co2_q50"]), 1)
-        out["co2_saving_pct_q90"] = round(100 * (1 - out["kg_co2_q90"] / out["run_now_kg_co2_q50"]), 1)
     return out
 
 
