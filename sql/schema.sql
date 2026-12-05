@@ -42,7 +42,8 @@ CREATE TABLE IF NOT EXISTS forecasts
     context_len UInt32
 )
 ENGINE = ReplacingMergeTree(made_at)
-ORDER BY (kind, model, region, metric, origin_ts, ts)
+-- run_id is in the key so a later run never overwrites an earlier one: every forecast stays auditable.
+ORDER BY (kind, model, region, metric, origin_ts, run_id, ts)
 ;
 CREATE TABLE IF NOT EXISTS backtest_scores
 (

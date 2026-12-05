@@ -56,7 +56,7 @@ def _rows(results, keys, starts, origin, kind, run_id, made_at, model, context_l
 def backtest_forecasts(db: Database, origins: list[pd.Timestamp], model: str | None = None) -> dict:
     """For each origin, forecast HORIZON_H hours from data strictly before the origin."""
     model = model or settings.timestral_model
-    run_id = f"bt-{uuid.uuid4().hex[:10]}"
+    run_id = f"bt-{model}"  # stable, so re-running a backtest replaces its rows instead of duplicating them
     wide = _hourly(db, min(origins) - pd.Timedelta(hours=CONTEXT_H), max(origins))
     total = 0
     for origin in origins:

@@ -76,11 +76,32 @@ class Database:
             body = "\n".join(l for l in stmt.splitlines() if not l.strip().startswith("--")).strip()
             if body:
                 self.command(body)
+        self._migrate_forecasts_key()
         from .regions import REGIONS
 
         self.command("TRUNCATE TABLE regions")
         self.insert_df("regions", pd.DataFrame(
             [{"region": r.code, "country": r.country, "bidding_zone": r.bidding_zone, "gpus": r.gpus} for r in REGIONS]))
+
+
+    def _migrate_forecasts_key(self) -> None:
+        """Older databases keyed `forecasts` without run_id, so a new run replaced the previous one's rows."""
+        key = self.query_df(
+            f"SELECT sorting_key FROM system.tables WHERE database = '{self.database}' AND name = 'forecasts'")
+        if not len(key) or "run_id" in str(key["sorting_key"][0]):
+            return
+        self.command("DROP TABLE IF EXISTS forecasts_old")
+        self.command("RENAME TABLE forecasts TO forecasts_old")
+        self.init_schema_table("forecasts")
+        self.command("INSERT INTO forecasts SELECT * FROM forecasts_old FINAL")
+        self.command("DROP TABLE forecasts_old")
+
+    def init_schema_table(self, name: str) -> None:
+        text = Path(ROOT / "sql" / "schema.sql").read_text()
+        for stmt in re.split(r"^\s*;\s*$", text, flags=re.MULTILINE):
+            body = "\n".join(line for line in stmt.splitlines() if not line.strip().startswith("--")).strip()
+            if re.match(rf"CREATE TABLE IF NOT EXISTS {name}\b", body):
+                self.command(body)
 
 
 @lru_cache(maxsize=1)
