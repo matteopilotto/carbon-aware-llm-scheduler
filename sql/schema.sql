@@ -169,6 +169,8 @@ CREATE TABLE IF NOT EXISTS decision_eval
     now_kg       Float64,
     oracle_cost  Float64,   -- realized, same solver given the actuals as its forecast
     oracle_kg    Float64,
+    static_cost  Float64,   -- realized, same solver given each region's trailing 7-day mean (no forecast)
+    static_kg    Float64,
     carbon_price_eur_t Float64
 )
 ENGINE = MergeTree

@@ -1,8 +1,11 @@
 """Decision eval: replay the job queue at every backtest origin and cost each schedule with actuals.
 
-Three schedules per origin, all costed with what really happened:
+Four schedules per origin, all costed with what really happened:
 - plan:   the solver given the Timestral forecast made at that origin
 - now:    every job starts at the origin in its home region
+- static: the same solver given each region's trailing 7-day mean as a flat line. It can pick a
+          cheaper or cleaner country but has no reason to pick an hour, so it shows what moving
+          jobs is worth without any forecast
 - oracle: the same solver given the actuals as a perfect forecast (the best the policy could do)
 """
 
@@ -45,6 +48,26 @@ def _actual_curves(db: Database, origin: pd.Timestamp) -> pd.DataFrame:
     return pd.concat(frames, ignore_index=True) if frames else pd.DataFrame()
 
 
+def _static_curves(db: Database, origin: pd.Timestamp, regions: list[str]) -> pd.DataFrame:
+    """Flat curves: every hour equals the region's mean over the 7 days before the origin."""
+    o = f"toDateTime('{origin:%Y-%m-%d %H:%M:%S}', 'UTC')"
+    means = db.query_df(
+        f"SELECT region, metric, avg(value) AS v FROM grid_hourly "
+        f"WHERE ts >= {o} - INTERVAL 168 HOUR AND ts < {o} GROUP BY region, metric"
+    ).pivot_table(index="region", columns="metric", values="v").dropna()
+    hours = pd.date_range(origin, periods=HORIZON_H, freq="h", tz="UTC")
+    frames = []
+    for region in regions:
+        if region not in means.index:
+            continue
+        out = pd.DataFrame({"region": region, "ts": hours})
+        for q in ("q10", "q50", "q90"):
+            out[f"price_{q}"] = means.loc[region, "price_eur_mwh"]
+            out[f"carbon_{q}"] = means.loc[region, "carbon_g_kwh"]
+        frames.append(out)
+    return pd.concat(frames, ignore_index=True)
+
+
 def _realized(item: dict, job, actual: dict, origin: pd.Timestamp) -> tuple[float, float]:
     """(EUR, kg) of one schedule item under actual prices and carbon intensity."""
     idx = np.array([int((h - origin) / pd.Timedelta(hours=1)) for h in item["hours"]])
@@ -80,20 +103,24 @@ def replay(db: Database, carbon_price_eur_t: float = 100.0, min_saving_pct: floa
                   for r, g in act.groupby("region")}
         plan = solve(fc, jobs, carbon_price_eur_t, min_saving_pct)
         oracle = {i["job_id"]: i for i in solve(act, jobs, carbon_price_eur_t, 0.0)}
+        static = {i["job_id"]: i for i in solve(_static_curves(db, origin, common), jobs,
+                                                 carbon_price_eur_t, min_saving_pct)}
         violations += len(check(plan, jobs))
         for item in plan:
             job = by_id[item["job_id"]]
-            if item["action"] == "unschedulable" or oracle[job.job_id]["action"] == "unschedulable":
+            if "unschedulable" in (item["action"], oracle[job.job_id]["action"], static[job.job_id]["action"]):
                 continue
             now_item = {"region": job.home_region,
                         "hours": [origin + pd.Timedelta(hours=h) for h in range(int(job.duration_h))]}
             p_cost, p_kg = _realized(item, job, actual, origin)
             n_cost, n_kg = _realized(now_item, job, actual, origin)
             o_cost, o_kg = _realized(oracle[job.job_id], job, actual, origin)
+            s_cost, s_kg = _realized(static[job.job_id], job, actual, origin)
             rows.append({"eval_id": eval_id, "evaluated_at": datetime.now(UTC), "origin_ts": origin,
                          "job_id": job.job_id, "action": item["action"], "region": item["region"],
                          "start_ts": item["start_ts"], "plan_cost": p_cost, "plan_kg": p_kg,
                          "now_cost": n_cost, "now_kg": n_kg, "oracle_cost": o_cost, "oracle_kg": o_kg,
+                         "static_cost": s_cost, "static_kg": s_kg,
                          "carbon_price_eur_t": carbon_price_eur_t})
     db.insert_df("decision_eval", pd.DataFrame(rows))
     out = summary(db, eval_id)
@@ -104,28 +131,34 @@ def replay(db: Database, carbon_price_eur_t: float = 100.0, min_saving_pct: floa
 SUMMARY_SQL = """
 WITH per_origin AS (
     SELECT origin_ts,
-           sum(plan_cost) AS plan_cost, sum(now_cost) AS now_cost, sum(oracle_cost) AS oracle_cost,
-           sum(plan_kg) AS plan_kg, sum(now_kg) AS now_kg, sum(oracle_kg) AS oracle_kg,
-           sum(plan_cost + carbon_price_eur_t / 1000 * plan_kg) AS plan_obj,
-           sum(now_cost + carbon_price_eur_t / 1000 * now_kg) AS now_obj,
-           sum(oracle_cost + carbon_price_eur_t / 1000 * oracle_kg) AS oracle_obj
-    FROM decision_eval WHERE eval_id = '{eval_id}' GROUP BY origin_ts
+           sum(e.plan_cost) AS p_cost, sum(e.now_cost) AS n_cost, sum(e.oracle_cost) AS o_cost,
+           sum(e.plan_kg) AS p_kg, sum(e.now_kg) AS n_kg, sum(e.oracle_kg) AS o_kg,
+           sum(e.static_cost) AS s_cost, sum(e.static_kg) AS s_kg,
+           sum(e.static_cost + e.carbon_price_eur_t / 1000 * e.static_kg) AS s_obj,
+           sum(e.plan_cost + e.carbon_price_eur_t / 1000 * e.plan_kg) AS p_obj,
+           sum(e.now_cost + e.carbon_price_eur_t / 1000 * e.now_kg) AS n_obj,
+           sum(e.oracle_cost + e.carbon_price_eur_t / 1000 * e.oracle_kg) AS o_obj
+    FROM decision_eval AS e WHERE eval_id = '{eval_id}' GROUP BY origin_ts
 )
 SELECT count() AS origins,
-       round(sum(now_cost)) AS now_cost_eur, round(sum(plan_cost)) AS plan_cost_eur, round(sum(oracle_cost)) AS oracle_cost_eur,
-       round(sum(now_kg)) AS now_kg, round(sum(plan_kg)) AS plan_kg, round(sum(oracle_kg)) AS oracle_kg,
-       round(100 * (1 - sum(plan_cost) / sum(now_cost)), 1) AS cost_saving_pct,
-       round(100 * (1 - sum(plan_kg) / sum(now_kg)), 1) AS co2_saving_pct,
-       round(100 * (1 - sum(oracle_cost) / sum(now_cost)), 1) AS oracle_cost_saving_pct,
-       round(100 * (1 - sum(oracle_kg) / sum(now_kg)), 1) AS oracle_co2_saving_pct,
-       round(100 * (sum(now_obj) - sum(plan_obj)) / (sum(now_obj) - sum(oracle_obj)), 1) AS pct_of_oracle_gain_captured,
-       round(quantile(0.1)(100 * (1 - plan_cost / now_cost)), 1) AS cost_saving_pct_p10,
-       round(quantile(0.5)(100 * (1 - plan_cost / now_cost)), 1) AS cost_saving_pct_p50,
-       round(quantile(0.9)(100 * (1 - plan_cost / now_cost)), 1) AS cost_saving_pct_p90,
-       round(quantile(0.1)(100 * (1 - plan_kg / now_kg)), 1) AS co2_saving_pct_p10,
-       round(quantile(0.5)(100 * (1 - plan_kg / now_kg)), 1) AS co2_saving_pct_p50,
-       round(quantile(0.9)(100 * (1 - plan_kg / now_kg)), 1) AS co2_saving_pct_p90,
-       countIf(plan_obj > now_obj) AS origins_worse_than_now
+       round(sum(n_cost)) AS now_cost_eur, round(sum(p_cost)) AS plan_cost_eur, round(sum(o_cost)) AS oracle_cost_eur,
+       round(sum(n_kg)) AS now_kg, round(sum(p_kg)) AS plan_kg, round(sum(o_kg)) AS oracle_kg,
+       round(sum(s_cost)) AS static_cost_eur, round(sum(s_kg)) AS static_kg,
+       round(100 * (1 - sum(p_cost) / sum(n_cost)), 1) AS cost_saving_pct,
+       round(100 * (1 - sum(p_kg) / sum(n_kg)), 1) AS co2_saving_pct,
+       round(100 * (1 - sum(s_cost) / sum(n_cost)), 1) AS static_cost_saving_pct,
+       round(100 * (1 - sum(s_kg) / sum(n_kg)), 1) AS static_co2_saving_pct,
+       round(100 * (1 - sum(o_cost) / sum(n_cost)), 1) AS oracle_cost_saving_pct,
+       round(100 * (1 - sum(o_kg) / sum(n_kg)), 1) AS oracle_co2_saving_pct,
+       round(100 * (sum(n_obj) - sum(p_obj)) / (sum(n_obj) - sum(o_obj)), 1) AS pct_of_oracle_gain_captured,
+       round(quantile(0.1)(100 * (1 - p_cost / n_cost)), 1) AS cost_saving_pct_p10,
+       round(quantile(0.5)(100 * (1 - p_cost / n_cost)), 1) AS cost_saving_pct_p50,
+       round(quantile(0.9)(100 * (1 - p_cost / n_cost)), 1) AS cost_saving_pct_p90,
+       round(quantile(0.1)(100 * (1 - p_kg / n_kg)), 1) AS co2_saving_pct_p10,
+       round(quantile(0.5)(100 * (1 - p_kg / n_kg)), 1) AS co2_saving_pct_p50,
+       round(quantile(0.9)(100 * (1 - p_kg / n_kg)), 1) AS co2_saving_pct_p90,
+       countIf(p_obj > n_obj) AS days_worse_than_now,
+       countIf(p_obj > s_obj) AS days_worse_than_static
 FROM per_origin
 """
 
